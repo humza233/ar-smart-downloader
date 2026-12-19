@@ -20,20 +20,27 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 
 /**
- * Foreground service: app minimize hone par bhi download chalta rehta hai
- * aur notification mein progress dikhta hai.
+ * Foreground service: app minimize hone par bhi download chalta rehta hai,
+ * notification mein progress aur "Roko" button dikhta hai.
  */
 class DownloadService : Service() {
 
     companion object {
         private const val EXTRA_URL = "url"
         private const val EXTRA_AUDIO = "audio"
+        private const val EXTRA_HEIGHT = "height"
+        private const val ACTION_CANCEL = "com.ar.smartdownloader.CANCEL"
+        private const val TASK_ID = "ar_download_task"
+        private const val MAX_ATTEMPTS = 3
         private const val CHANNEL_ID = "downloads"
         private const val ONGOING_ID = 1
         private const val DONE_ID = 2
 
         @Volatile
         var running = false
+
+        @Volatile
+        var cancelRequested = false
 
         @Volatile
         var lastMessage = ""
@@ -44,31 +51,55 @@ class DownloadService : Service() {
         @Volatile
         var listener: ((String, Int) -> Unit)? = null
 
-        /** true agar download shuru hua, false agar pehle se koi download chal raha hai. */
-        fun start(context: Context, url: String, audio: Boolean): Boolean {
+        /** true agar download shuru hua, false agar pehle se koi download chal raha hai. maxHeight 0 = best quality. */
+        fun start(context: Context, url: String, audio: Boolean, maxHeight: Int): Boolean {
             if (running) return false
             running = true
+            cancelRequested = false
             lastMessage = ""
             lastProgress = 0
             val intent = Intent(context, DownloadService::class.java)
                 .putExtra(EXTRA_URL, url)
                 .putExtra(EXTRA_AUDIO, audio)
+                .putExtra(EXTRA_HEIGHT, maxHeight)
             ContextCompat.startForegroundService(context, intent)
             return true
+        }
+
+        /** Chalte hue download ko roko. Adhoora hissa mehfooz rehta hai, dobara dabane par wahin se jaari hoga. */
+        fun requestCancel() {
+            if (!running) return
+            cancelRequested = true
+            try {
+                YoutubeDL.getInstance().destroyProcessById(TASK_ID)
+            } catch (e: Throwable) {
+                // process abhi shuru nahi hua, download() khud cancel dekh lega
+            }
         }
     }
 
     private var lastNotifiedKey = ""
 
     // Download khatam hone par notification dabane se yehi file khulegi
-    @Volatile private var openUri: Uri? = null
-    @Volatile private var openMime: String? = null
+    @Volatile
+    private var openUri: Uri? = null
+
+    @Volatile
+    private var openMime: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Notification ke "Roko" button se aane wali request
+        if (intent?.action == ACTION_CANCEL) {
+            requestCancel()
+            if (!running) stopSelf()
+            return START_NOT_STICKY
+        }
+
         val url = intent?.getStringExtra(EXTRA_URL)
         val audio = intent?.getBooleanExtra(EXTRA_AUDIO, false) ?: false
+        val maxHeight = intent?.getIntExtra(EXTRA_HEIGHT, 0) ?: 0
 
         createChannel()
         startForeground(
@@ -88,17 +119,22 @@ class DownloadService : Service() {
             var message: String
             var success = false
             try {
-                message = download(url, audio)
+                message = download(url, audio, maxHeight)
                 success = message.startsWith("Mukammal")
             } catch (e: Throwable) {
-                val reason = e.message ?: ""
-                val ytHint =
-                    if (url.contains("youtube.com", true) || url.contains("youtu.be", true))
-                        "\n\nNote: YouTube ne downloads par sakhti ki hui hai, is liye is par ye masla aa sakta hai. Doosri sites (Facebook waghera) par aam taur par ye nahi aata."
-                    else ""
-                message = "Masla aaya: $reason\n\nDobara download dabane par jitna ho chuka hai wahan se jaari karne ki koshish hogi.$ytHint"
+                if (cancelRequested) {
+                    message = "Download roka gaya. Dobara download dabane par wahin se jaari hoga."
+                } else {
+                    val reason = e.message ?: ""
+                    val ytHint =
+                        if (url.contains("youtube.com", true) || url.contains("youtu.be", true))
+                            "\n\nNote: YouTube ne downloads par sakhti ki hui hai, is liye is par ye masla aa sakta hai. Doosri sites (Facebook waghera) par aam taur par ye nahi aata."
+                        else ""
+                    message = "Masla aaya: $reason\n\nDobara download dabane par jitna ho chuka hai wahan se jaari karne ki koshish hogi.$ytHint"
+                }
             }
 
+            val cancelled = cancelRequested && !success
             val finalProgress = if (success) 100 else lastProgress
             lastMessage = message
             lastProgress = finalProgress
@@ -106,7 +142,7 @@ class DownloadService : Service() {
 
             running = false
             stopForeground(STOP_FOREGROUND_REMOVE)
-            notifyDone(message, success)
+            notifyDone(message, success, cancelled)
             stopSelf()
         }.start()
 
@@ -115,43 +151,65 @@ class DownloadService : Service() {
 
     // ---------- Download ----------
 
-    private fun download(url: String, audio: Boolean): String {
+    private fun download(url: String, audio: Boolean, maxHeight: Int): String {
         report("Engine tayyar ho raha hai...", 0)
         Engine.init(application) { report(it, 0) }
+
+        if (cancelRequested) throw IllegalStateException("cancelled")
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
         cleanOldTempDirs(baseDir)
 
-        // Same link + same type ke liye hamesha wahi folder, taake ruka hua download wahin se jaari ho
-        val key = Integer.toHexString((url + "|" + audio).hashCode())
+        // Same link + same type + same quality ke liye hamesha wahi folder, taake ruka hua download wahin se jaari ho
+        val key = Integer.toHexString((url + "|" + audio + "|" + maxHeight).hashCode())
         val tmpDir = File(baseDir, "dl_$key")
         tmpDir.mkdirs()
 
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
-        if (url.contains("youtube.com", true) || url.contains("youtu.be", true)) {
-            // YouTube ke liye aisa client jo JavaScript engine ke baghair chal sakta hai (tajurbati)
-            request.addOption("--extractor-args", "youtube:player_client=android_vr")
-        }
         request.addOption("-o", "${tmpDir.absolutePath}/%(title).80s.%(ext)s")
         if (audio) {
             request.addOption("-x")
             request.addOption("--audio-format", "mp3")
         } else {
             // H.264 video + M4A audio ko tarjeeh do taake har phone par video chale
-            request.addOption("-f", "bv*+ba/b")
+            val format = if (maxHeight > 0) {
+                "bv*[height<=$maxHeight]+ba/b[height<=$maxHeight]/b"
+            } else {
+                "bv*+ba/b"
+            }
+            request.addOption("-f", format)
             request.addOption("-S", "vcodec:h264,res,acodec:m4a")
             request.addOption("--merge-output-format", "mp4")
         }
 
         report("Download shuru ho raha hai...", 0)
 
-        Engine.withAutoUpdate(application, { report(it, 0) }) {
-            YoutubeDL.getInstance().execute(request) { progress, _, _ ->
-                val p = progress.toInt()
-                if (p >= 0) {
-                    report("Download ho raha hai: $p%", p)
+        // Beech mein error aaye (jaise YouTube ka 403) to khud wahin se dobara koshish karo
+        var attempt = 1
+        while (true) {
+            try {
+                Engine.withAutoUpdate(application, { report(it, lastProgress) }, { !cancelRequested }) {
+                    YoutubeDL.getInstance().execute(request, TASK_ID) { progress, _, _ ->
+                        val p = progress.toInt()
+                        if (p >= 0) {
+                            report("Download ho raha hai: $p%", p)
+                        }
+                        if (cancelRequested) {
+                            try {
+                                YoutubeDL.getInstance().destroyProcessById(TASK_ID)
+                            } catch (e: Throwable) {
+                                // ignore
+                            }
+                        }
+                    }
                 }
+                break
+            } catch (e: Throwable) {
+                if (cancelRequested || attempt >= MAX_ATTEMPTS) throw e
+                attempt++
+                report("Masla aaya, wahin se dobara koshish ho rahi hai ($attempt/$MAX_ATTEMPTS)...", lastProgress)
+                Thread.sleep(2000)
             }
         }
 
@@ -233,6 +291,12 @@ class DownloadService : Service() {
         )
     }
 
+    /** Notification ke "Roko" button ke liye. */
+    private fun cancelIntent(): PendingIntent {
+        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL)
+        return PendingIntent.getService(this, 2, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
     /** 3 din se purane adhoore download ke temp folders saaf kar do. */
     private fun cleanOldTempDirs(base: File) {
         val limit = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
@@ -264,15 +328,21 @@ class DownloadService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent())
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Roko", cancelIntent())
             .build()
 
-    private fun notifyDone(message: String, success: Boolean) {
+    private fun notifyDone(message: String, success: Boolean, cancelled: Boolean) {
+        val title = when {
+            success -> "Download mukammal"
+            cancelled -> "Download roka gaya"
+            else -> "Download nakaam"
+        }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(
                 if (success) android.R.drawable.stat_sys_download_done
                 else android.R.drawable.stat_notify_error
             )
-            .setContentTitle(if (success) "Download mukammal" else "Download nakaam")
+            .setContentTitle(title)
             .setContentText(message.lineSequence().firstOrNull() ?: message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)

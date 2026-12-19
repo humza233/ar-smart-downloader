@@ -45,13 +45,21 @@ object Engine {
         }
     }
 
-    /** Koi bhi error aaye to ek baar engine update karke dobara koshish karo. */
-    fun <T> withAutoUpdate(app: Application, onStatus: (String) -> Unit, block: () -> T): T {
+    /**
+     * Koi bhi error aaye to ek baar engine update karke dobara koshish karo.
+     * canRetry false ho (jaise user ne cancel kiya ho) to dobara koshish nahi hoti.
+     */
+    fun <T> withAutoUpdate(
+        app: Application,
+        onStatus: (String) -> Unit,
+        canRetry: () -> Boolean = { true },
+        block: () -> T
+    ): T {
         return try {
             block()
         } catch (e: Throwable) {
             val last = prefs(app).getLong(KEY_LAST_UPDATE, 0L)
-            if (System.currentTimeMillis() - last > RECENT_MS) {
+            if (canRetry() && System.currentTimeMillis() - last > RECENT_MS) {
                 onStatus("Masla aaya, engine update karke dobara koshish ho rahi hai...")
                 updateEngine(app)
                 block()

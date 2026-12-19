@@ -18,7 +18,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Doosri apps (Facebook, Instagram, Chrome...) ke Share menu mein aane ke liye -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".DownloadsActivity"
+            android:exported="false"
+            android:label="Meri downloads" />
 
         <service
             android:name=".DownloadService"
