@@ -107,7 +107,7 @@ class DownloadService : Service() {
 
     private fun download(url: String, audio: Boolean): String {
         report("Engine tayyar ho raha hai...", 0)
-        Engine.init(application)
+        Engine.init(application) { report(it, 0) }
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
         val tmpDir = File(baseDir, "tmp_${System.currentTimeMillis()}")
@@ -208,8 +208,12 @@ class DownloadService : Service() {
     private fun buildOngoing(text: String, progress: Int) =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("AR Smart Downloader")
-            .setContentText(text)
+            // Percent title mein dikhao taake chhoti notification mein bhi nazar aaye
+            .setContentTitle(
+                if (progress in 1..99) "Download: $progress%" else "AR Smart Downloader"
+            )
+            .setContentText(if (progress in 1..99) "AR Smart Downloader" else text)
+            .setSubText(if (progress in 1..99) "$progress%" else null)
             .setProgress(100, progress, progress <= 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
