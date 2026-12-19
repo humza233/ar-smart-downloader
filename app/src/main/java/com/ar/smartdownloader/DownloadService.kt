@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
@@ -59,6 +60,10 @@ class DownloadService : Service() {
 
     private var lastNotifiedKey = ""
 
+    // Download khatam hone par notification dabane se yehi file khulegi
+    @Volatile private var openUri: Uri? = null
+    @Volatile private var openMime: String? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,7 +91,12 @@ class DownloadService : Service() {
                 message = download(url, audio)
                 success = message.startsWith("Mukammal")
             } catch (e: Throwable) {
-                message = "Masla aaya: ${e.message}"
+                val reason = e.message ?: ""
+                val ytHint =
+                    if (url.contains("youtube.com", true) || url.contains("youtu.be", true))
+                        "\n\nNote: YouTube ne downloads par sakhti ki hui hai, is liye is par ye masla aa sakta hai. Doosri sites (Facebook waghera) par aam taur par ye nahi aata."
+                    else ""
+                message = "Masla aaya: $reason\n\nDobara download dabane par jitna ho chuka hai wahan se jaari karne ki koshish hogi.$ytHint"
             }
 
             val finalProgress = if (success) 100 else lastProgress
@@ -110,11 +120,19 @@ class DownloadService : Service() {
         Engine.init(application) { report(it, 0) }
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
-        val tmpDir = File(baseDir, "tmp_${System.currentTimeMillis()}")
+        cleanOldTempDirs(baseDir)
+
+        // Same link + same type ke liye hamesha wahi folder, taake ruka hua download wahin se jaari ho
+        val key = Integer.toHexString((url + "|" + audio).hashCode())
+        val tmpDir = File(baseDir, "dl_$key")
         tmpDir.mkdirs()
 
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
+        if (url.contains("youtube.com", true) || url.contains("youtu.be", true)) {
+            // YouTube ke liye aisa client jo JavaScript engine ke baghair chal sakta hai (tajurbati)
+            request.addOption("--extractor-args", "youtube:player_client=android_vr")
+        }
         request.addOption("-o", "${tmpDir.absolutePath}/%(title).80s.%(ext)s")
         if (audio) {
             request.addOption("-x")
@@ -147,14 +165,16 @@ class DownloadService : Service() {
         }
 
         report("File phone mein save ho rahi hai...", 100)
-        files.forEach { saveToDownloads(it) }
+        val saved = files.map { saveToDownloads(it) }
+        openUri = saved.first().first
+        openMime = saved.first().second
         tmpDir.deleteRecursively()
 
         return "Mukammal! Downloads/ARSmartDownloader folder mein save ho gaya:\n" +
             files.joinToString("\n") { it.name }
     }
 
-    private fun saveToDownloads(file: File) {
+    private fun saveToDownloads(file: File): Pair<Uri, String> {
         val ext = file.extension.lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: "application/octet-stream"
@@ -173,6 +193,7 @@ class DownloadService : Service() {
         contentResolver.openOutputStream(uri)?.use { out ->
             file.inputStream().use { input -> input.copyTo(out) }
         }
+        return Pair(uri, mime)
     }
 
     // ---------- Progress aur notifications ----------
@@ -197,6 +218,31 @@ class DownloadService : Service() {
             NotificationManager.IMPORTANCE_LOW
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    /** Mukammal download ki notification dabane par video/audio seedha player mein khule. */
+    private fun viewIntent(): PendingIntent {
+        val uri = openUri ?: return openAppIntent()
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, openMime ?: "*/*")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return PendingIntent.getActivity(
+            this, 1, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    /** 3 din se purane adhoore download ke temp folders saaf kar do. */
+    private fun cleanOldTempDirs(base: File) {
+        val limit = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
+        base.listFiles()
+            ?.filter {
+                it.isDirectory &&
+                    (it.name.startsWith("dl_") || it.name.startsWith("tmp_")) &&
+                    it.lastModified() < limit
+            }
+            ?.forEach { it.deleteRecursively() }
     }
 
     private fun openAppIntent(): PendingIntent {
@@ -230,7 +276,7 @@ class DownloadService : Service() {
             .setContentText(message.lineSequence().firstOrNull() ?: message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(if (success) viewIntent() else openAppIntent())
             .build()
         getSystemService(NotificationManager::class.java).notify(DONE_ID, notification)
     }
