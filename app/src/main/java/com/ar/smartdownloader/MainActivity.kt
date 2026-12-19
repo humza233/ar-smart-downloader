@@ -1,11 +1,10 @@
 package com.ar.smartdownloader
 
-import android.content.ContentValues
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
 import android.view.ViewGroup
-import android.webkit.MimeTypeMap
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -13,10 +12,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -25,13 +21,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private val buttons = mutableListOf<Button>()
 
-    @Volatile
-    private var engineReady = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+        askNotificationPermission()
         startEngine()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Service se progress yahan aati rahegi
+        DownloadService.listener = { message, progress ->
+            runOnUiThread {
+                status.text = message
+                progressBar.progress = progress
+            }
+        }
+        // App wapas khulne par aakhri halat dikhao
+        if (DownloadService.lastMessage.isNotEmpty()) {
+            status.text = DownloadService.lastMessage
+            progressBar.progress = DownloadService.lastProgress
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        DownloadService.listener = null
     }
 
     // ---------- UI ----------
@@ -91,15 +106,24 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread { buttons.forEach { it.isEnabled = !busy } }
     }
 
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+        }
+    }
+
     // ---------- Engine ----------
 
     private fun startEngine() {
         Thread {
             try {
-                YoutubeDL.getInstance().init(application)
-                FFmpeg.getInstance().init(application)
-                engineReady = true
-                setStatus("Engine tayyar hai. Link paste karein.")
+                Engine.init(application)
+                if (!DownloadService.running && DownloadService.lastMessage.isEmpty()) {
+                    setStatus("Engine tayyar hai. Link paste karein.")
+                }
             } catch (e: Throwable) {
                 setStatus("Engine start nahi hua: ${e.message}")
             }
@@ -107,7 +131,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runJob(block: () -> Unit) {
-        if (!engineReady) {
+        if (!Engine.ready) {
             setStatus("Engine abhi tayyar nahi hai, thora intezar karein.")
             return
         }
@@ -120,22 +144,6 @@ class MainActivity : AppCompatActivity() {
             }
             setBusy(false)
         }.start()
-    }
-
-    // Agar engine purana ho (yt-dlp ka error), to khud update karke ek baar dobara koshish karo
-    private fun <T> withAutoUpdate(block: () -> T): T {
-        return try {
-            block()
-        } catch (e: Throwable) {
-            val msg = e.message ?: ""
-            if (msg.contains("yt-dlp -U") || msg.contains("No video formats")) {
-                setStatus("Engine purana lag raha hai, update karke dobara koshish ho rahi hai...")
-                YoutubeDL.getInstance().updateYoutubeDL(application)
-                block()
-            } else {
-                throw e
-            }
-        }
     }
 
     private fun currentUrl(): String? {
@@ -153,63 +161,20 @@ class MainActivity : AppCompatActivity() {
         val url = currentUrl() ?: return
         runJob {
             setStatus("Info nikali ja rahi hai...")
-            val info = withAutoUpdate { YoutubeDL.getInstance().getInfo(url) }
+            val info = Engine.withAutoUpdate(application, { setStatus(it) }) {
+                YoutubeDL.getInstance().getInfo(url)
+            }
             setStatus("Title: ${info.title}")
         }
     }
 
     private fun onDownload(audio: Boolean) {
         val url = currentUrl() ?: return
-        runJob {
-            runOnUiThread { progressBar.progress = 0 }
-            setStatus("Download shuru ho raha hai...")
-
-            val tmpDir = File(getExternalFilesDir(null), "tmp_${System.currentTimeMillis()}")
-            tmpDir.mkdirs()
-
-            val request = YoutubeDLRequest(url)
-            request.addOption("--no-playlist")
-            request.addOption("-o", "${tmpDir.absolutePath}/%(title).80s.%(ext)s")
-            if (audio) {
-                request.addOption("-x")
-                request.addOption("--audio-format", "mp3")
-            } else {
-                // H.264 video + M4A audio ko tarjeeh do taake har phone par video chale
-                request.addOption("-f", "bv*+ba/b")
-                request.addOption("-S", "vcodec:h264,res,acodec:m4a")
-                request.addOption("--merge-output-format", "mp4")
-            }
-
-            withAutoUpdate {
-                YoutubeDL.getInstance().execute(request) { progress, _, _ ->
-                    val p = progress.toInt()
-                    if (p >= 0) {
-                        runOnUiThread {
-                            progressBar.progress = p
-                            status.text = "Download ho raha hai: $p%"
-                        }
-                    }
-                }
-            }
-
-            val files = tmpDir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-                ?: emptyList()
-
-            if (files.isEmpty()) {
-                setStatus("Download mukammal hua lekin koi file nahi bani.")
-                tmpDir.deleteRecursively()
-                return@runJob
-            }
-
-            files.forEach { saveToDownloads(it) }
-            tmpDir.deleteRecursively()
-
-            runOnUiThread { progressBar.progress = 100 }
-            setStatus(
-                "Mukammal! Phone ke Downloads/ARSmartDownloader folder mein save ho gaya:\n" +
-                    files.joinToString("\n") { it.name }
-            )
+        progressBar.progress = 0
+        if (DownloadService.start(this, url, audio)) {
+            status.text = "Download shuru. App minimize kar sakte hain, progress notification mein dikhegi."
+        } else {
+            status.text = "Ek download pehle se chal raha hai, uske khatam hone ka intezar karein."
         }
     }
 
@@ -218,29 +183,6 @@ class MainActivity : AppCompatActivity() {
             setStatus("Engine update ho raha hai...")
             val result = YoutubeDL.getInstance().updateYoutubeDL(application)
             setStatus("Update mukammal: $result")
-        }
-    }
-
-    // ---------- Save to public Downloads ----------
-
-    private fun saveToDownloads(file: File) {
-        val ext = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: "application/octet-stream"
-
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(
-                MediaStore.Downloads.RELATIVE_PATH,
-                Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader"
-            )
-        }
-        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Downloads mein file nahi ban saki")
-
-        contentResolver.openOutputStream(uri)?.use { out ->
-            file.inputStream().use { input -> input.copyTo(out) }
         }
     }
 }
