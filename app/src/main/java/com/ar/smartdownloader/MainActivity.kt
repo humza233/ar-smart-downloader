@@ -18,7 +18,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Har nayi update par yahan version badal dein taake pata chale kaun sa APK install hai
-        const val APP_VERSION = "v1.2 (background download)"
+        const val APP_VERSION = "v1.3 (auto engine update + notification %)"
     }
 
     private lateinit var linkInput: EditText
@@ -132,7 +132,7 @@ class MainActivity : AppCompatActivity() {
     private fun startEngine() {
         Thread {
             try {
-                Engine.init(application)
+                Engine.init(application) { setStatus(it) }
                 if (!DownloadService.running && DownloadService.lastMessage.isEmpty()) {
                     setStatus("Engine tayyar hai. Link paste karein.")
                 }
@@ -193,7 +193,7 @@ class MainActivity : AppCompatActivity() {
     private fun onUpdateEngine() {
         runJob {
             setStatus("Engine update ho raha hai...")
-            val result = YoutubeDL.getInstance().updateYoutubeDL(application)
+            val result = Engine.updateEngine(application)
             setStatus("Update mukammal: $result")
         }
     }
