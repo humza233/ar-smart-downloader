@@ -122,6 +122,22 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    // Agar engine purana ho (yt-dlp ka error), to khud update karke ek baar dobara koshish karo
+    private fun <T> withAutoUpdate(block: () -> T): T {
+        return try {
+            block()
+        } catch (e: Throwable) {
+            val msg = e.message ?: ""
+            if (msg.contains("yt-dlp -U") || msg.contains("No video formats")) {
+                setStatus("Engine purana lag raha hai, update karke dobara koshish ho rahi hai...")
+                YoutubeDL.getInstance().updateYoutubeDL(application)
+                block()
+            } else {
+                throw e
+            }
+        }
+    }
+
     private fun currentUrl(): String? {
         val url = linkInput.text.toString().trim()
         if (url.isEmpty()) {
@@ -137,7 +153,7 @@ class MainActivity : AppCompatActivity() {
         val url = currentUrl() ?: return
         runJob {
             setStatus("Info nikali ja rahi hai...")
-            val info = YoutubeDL.getInstance().getInfo(url)
+            val info = withAutoUpdate { YoutubeDL.getInstance().getInfo(url) }
             setStatus("Title: ${info.title}")
         }
     }
@@ -158,18 +174,20 @@ class MainActivity : AppCompatActivity() {
                 request.addOption("-x")
                 request.addOption("--audio-format", "mp3")
             } else {
-                request.addOption(
-                    "-f",
-                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
-                )
+                // H.264 video + M4A audio ko tarjeeh do taake har phone par video chale
+                request.addOption("-f", "bv*+ba/b")
+                request.addOption("-S", "vcodec:h264,res,acodec:m4a")
+                request.addOption("--merge-output-format", "mp4")
             }
 
-            YoutubeDL.getInstance().execute(request) { progress, _, _ ->
-                val p = progress.toInt()
-                if (p >= 0) {
-                    runOnUiThread {
-                        progressBar.progress = p
-                        status.text = "Download ho raha hai: $p%"
+            withAutoUpdate {
+                YoutubeDL.getInstance().execute(request) { progress, _, _ ->
+                    val p = progress.toInt()
+                    if (p >= 0) {
+                        runOnUiThread {
+                            progressBar.progress = p
+                            status.text = "Download ho raha hai: $p%"
+                        }
                     }
                 }
             }
