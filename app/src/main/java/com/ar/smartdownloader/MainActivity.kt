@@ -16,6 +16,11 @@ import com.yausername.youtubedl_android.YoutubeDL
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        // Har nayi update par yahan version badal dein taake pata chale kaun sa APK install hai
+        const val APP_VERSION = "v1.2 (background download)"
+    }
+
     private lateinit var linkInput: EditText
     private lateinit var status: TextView
     private lateinit var progressBar: ProgressBar
@@ -76,6 +81,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 32, 0, 0)
         }
 
+        val versionLabel = TextView(this).apply {
+            text = "Version: $APP_VERSION"
+            textSize = 13f
+            setPadding(0, 0, 0, 24)
+        }
+
+        layout.addView(versionLabel)
         layout.addView(linkInput)
         layout.addView(makeButton("Info dekhein") { onInfo() })
         layout.addView(makeButton("Video download (MP4)") { onDownload(audio = false) })
