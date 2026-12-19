@@ -18,7 +18,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Har nayi update par yahan version badal dein taake pata chale kaun sa APK install hai
-        const val APP_VERSION = "v1.3 (auto engine update + notification %)"
+        const val APP_VERSION = "v1.4 (resume + notification se file open)"
     }
 
     private lateinit var linkInput: EditText
