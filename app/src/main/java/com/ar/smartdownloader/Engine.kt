@@ -5,18 +5,18 @@ import android.content.Context
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 
-/** yt-dlp aur FFmpeg ko ek hi jagah se start aur update karne ke liye (activity aur service dono use karte hain). */
+/** Starts and updates yt-dlp and FFmpeg in one place (used by both the activity and the service). */
 object Engine {
 
     private const val PREFS = "engine"
     private const val KEY_LAST_UPDATE = "last_update"
-    private const val STALE_MS = 12L * 60 * 60 * 1000   // 12 ghante se purana to pehle hi update
-    private const val RECENT_MS = 10L * 60 * 1000       // 10 minute ke andar update hua ho to dobara nahi
+    private const val STALE_MS = 12L * 60 * 60 * 1000   // update up front if older than 12 hours
+    private const val RECENT_MS = 10L * 60 * 1000       // do not update again within 10 minutes
 
     @Volatile
     var ready = false
 
-    /** Engine start karta hai aur zaroorat ho to pehle hi update kar leta hai. */
+    /** Starts the engine and updates it first if it is stale. */
     @Synchronized
     fun init(app: Application, onStatus: (String) -> Unit = {}) {
         if (ready) return
@@ -36,18 +36,18 @@ object Engine {
     private fun updateIfStale(app: Application, onStatus: (String) -> Unit) {
         val last = prefs(app).getLong(KEY_LAST_UPDATE, 0L)
         if (System.currentTimeMillis() - last > STALE_MS) {
-            onStatus("Engine update check ho raha hai...")
+            onStatus("Checking for engine update...")
             try {
                 updateEngine(app)
             } catch (e: Throwable) {
-                // Internet na ho to purane engine se hi aage chalo
+                // No internet? Carry on with the current engine.
             }
         }
     }
 
     /**
-     * Koi bhi error aaye to ek baar engine update karke dobara koshish karo.
-     * canRetry false ho (jaise user ne cancel kiya ho) to dobara koshish nahi hoti.
+     * On any error, update the engine once and try again.
+     * No retry happens if canRetry returns false (for example when the user paused).
      */
     fun <T> withAutoUpdate(
         app: Application,
@@ -60,7 +60,7 @@ object Engine {
         } catch (e: Throwable) {
             val last = prefs(app).getLong(KEY_LAST_UPDATE, 0L)
             if (canRetry() && System.currentTimeMillis() - last > RECENT_MS) {
-                onStatus("Masla aaya, engine update karke dobara koshish ho rahi hai...")
+                onStatus("Something went wrong. Updating the engine and trying again...")
                 updateEngine(app)
                 block()
             } else {

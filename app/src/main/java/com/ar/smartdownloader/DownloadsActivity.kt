@@ -18,7 +18,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
-/** Is app se download hui files ki list: dabane par khulti hain, der tak dabane par delete hoti hain. */
+/** Files downloaded by this app: tap to open, long-press to delete. */
 class DownloadsActivity : AppCompatActivity() {
 
     private data class Item(val uri: Uri, val name: String, val size: Long, val mime: String)
@@ -29,7 +29,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "Meri downloads"
+        title = "My downloads"
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -37,7 +37,7 @@ class DownloadsActivity : AppCompatActivity() {
         }
 
         val hint = TextView(this).apply {
-            text = "Kholne ke liye dabayein, delete karne ke liye der tak dabayein."
+            text = "Tap to open, long-press to delete."
             textSize = 13f
             setPadding(0, 0, 0, 16)
         }
@@ -59,7 +59,7 @@ class DownloadsActivity : AppCompatActivity() {
         }
 
         emptyText = TextView(this).apply {
-            text = "Abhi koi download nahi."
+            text = "No downloads yet."
             textSize = 16f
             visibility = View.GONE
         }
@@ -130,28 +130,28 @@ class DownloadsActivity : AppCompatActivity() {
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "Is file ko kholne wali koi app nahi mili.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "No app found that can open this file.", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun confirmDelete(item: Item) {
         AlertDialog.Builder(this)
-            .setTitle("Delete karein?")
+            .setTitle("Delete this file?")
             .setMessage(item.name)
             .setPositiveButton("Delete") { _, _ -> deleteItem(item) }
-            .setNegativeButton("Nahi", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun deleteItem(item: Item) {
         try {
             val count = contentResolver.delete(item.uri, null, null)
-            val message = if (count > 0) "Delete ho gayi." else "Delete nahi ho saki."
+            val message = if (count > 0) "File deleted." else "Could not delete the file."
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         } catch (e: SecurityException) {
             Toast.makeText(
                 this,
-                "Ye file kisi purani install ne banayi thi. Files app se delete karein.",
+                "This file was created by an earlier install. Delete it from the Files app.",
                 Toast.LENGTH_LONG
             ).show()
         }

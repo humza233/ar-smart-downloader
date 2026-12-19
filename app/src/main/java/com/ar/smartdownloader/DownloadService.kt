@@ -20,8 +20,8 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 
 /**
- * Foreground service: app minimize hone par bhi download chalta rehta hai,
- * notification mein progress aur "Roko" button dikhta hai.
+ * Foreground service: downloads keep running when the app is minimised.
+ * The notification shows progress and a "Pause" button.
  */
 class DownloadService : Service() {
 
@@ -29,16 +29,23 @@ class DownloadService : Service() {
         private const val EXTRA_URL = "url"
         private const val EXTRA_AUDIO = "audio"
         private const val EXTRA_HEIGHT = "height"
-        private const val ACTION_CANCEL = "com.ar.smartdownloader.CANCEL"
+        private const val ACTION_PAUSE = "com.ar.smartdownloader.PAUSE"
         private const val TASK_ID = "ar_download_task"
-        private const val MAX_ATTEMPTS = 3
         private const val CHANNEL_ID = "downloads"
         private const val ONGOING_ID = 1
         private const val DONE_ID = 2
+        private const val MAX_ATTEMPTS = 3
+        private const val DONE_PREFIX = "Done!"
+        private const val PAUSED_MESSAGE = "Paused. Tap Resume to continue from where it stopped."
 
         @Volatile
         var running = false
 
+        /** true after the user paused; the Resume button uses it. */
+        @Volatile
+        var paused = false
+
+        // Pause is implemented by stopping the process; this flag tells the loop it was on purpose
         @Volatile
         var cancelRequested = false
 
@@ -51,13 +58,27 @@ class DownloadService : Service() {
         @Volatile
         var listener: ((String, Int) -> Unit)? = null
 
-        /** true agar download shuru hua, false agar pehle se koi download chal raha hai. maxHeight 0 = best quality. */
+        // Remembered so that Resume can restart the very same download
+        @Volatile
+        private var lastUrl: String? = null
+
+        @Volatile
+        private var lastAudio = false
+
+        @Volatile
+        private var lastHeight = 0
+
+        /** true if the download started, false if another download is already running. maxHeight 0 = best quality. */
         fun start(context: Context, url: String, audio: Boolean, maxHeight: Int): Boolean {
             if (running) return false
             running = true
             cancelRequested = false
+            paused = false
             lastMessage = ""
             lastProgress = 0
+            lastUrl = url
+            lastAudio = audio
+            lastHeight = maxHeight
             val intent = Intent(context, DownloadService::class.java)
                 .putExtra(EXTRA_URL, url)
                 .putExtra(EXTRA_AUDIO, audio)
@@ -66,21 +87,28 @@ class DownloadService : Service() {
             return true
         }
 
-        /** Chalte hue download ko roko. Adhoora hissa mehfooz rehta hai, dobara dabane par wahin se jaari hoga. */
-        fun requestCancel() {
+        /** Restarts the paused download; yt-dlp continues from the partial file. */
+        fun resume(context: Context): Boolean {
+            val url = lastUrl ?: return false
+            return start(context, url, lastAudio, lastHeight)
+        }
+
+        /** Stops the running download but keeps the partial file so it can be resumed. */
+        fun requestPause() {
             if (!running) return
+            paused = true
             cancelRequested = true
             try {
                 YoutubeDL.getInstance().destroyProcessById(TASK_ID)
             } catch (e: Throwable) {
-                // process abhi shuru nahi hua, download() khud cancel dekh lega
+                // The process has not started yet; download() checks the flag itself
             }
         }
     }
 
     private var lastNotifiedKey = ""
 
-    // Download khatam hone par notification dabane se yehi file khulegi
+    // The file that opens when the "complete" notification is tapped
     @Volatile
     private var openUri: Uri? = null
 
@@ -90,9 +118,9 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Notification ke "Roko" button se aane wali request
-        if (intent?.action == ACTION_CANCEL) {
-            requestCancel()
+        // Request from the "Pause" button in the notification
+        if (intent?.action == ACTION_PAUSE) {
+            requestPause()
             if (!running) stopSelf()
             return START_NOT_STICKY
         }
@@ -104,7 +132,7 @@ class DownloadService : Service() {
         createChannel()
         startForeground(
             ONGOING_ID,
-            buildOngoing("Download shuru ho raha hai...", 0),
+            buildOngoing("Starting download...", 0),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
 
@@ -120,29 +148,30 @@ class DownloadService : Service() {
             var success = false
             try {
                 message = download(url, audio, maxHeight)
-                success = message.startsWith("Mukammal")
+                success = message.startsWith(DONE_PREFIX)
             } catch (e: Throwable) {
                 if (cancelRequested) {
-                    message = "Download roka gaya. Dobara download dabane par wahin se jaari hoga."
+                    message = PAUSED_MESSAGE
                 } else {
                     val reason = e.message ?: ""
                     val ytHint =
                         if (url.contains("youtube.com", true) || url.contains("youtu.be", true))
-                            "\n\nNote: YouTube ne downloads par sakhti ki hui hai, is liye is par ye masla aa sakta hai. Doosri sites (Facebook waghera) par aam taur par ye nahi aata."
+                            "\n\nNote: YouTube has tightened its restrictions, so this may fail. Other sites (like Facebook) usually work."
                         else ""
-                    message = "Masla aaya: $reason\n\nDobara download dabane par jitna ho chuka hai wahan se jaari karne ki koshish hogi.$ytHint"
+                    message = "Error: $reason\n\nTap Download again to continue from where it stopped.$ytHint"
                 }
             }
 
-            val cancelled = cancelRequested && !success
+            val pausedNow = cancelRequested && !success
             val finalProgress = if (success) 100 else lastProgress
             lastMessage = message
             lastProgress = finalProgress
+            paused = pausedNow
+            running = false
             listener?.invoke(message, finalProgress)
 
-            running = false
             stopForeground(STOP_FOREGROUND_REMOVE)
-            notifyDone(message, success, cancelled)
+            notifyDone(message, success, pausedNow)
             stopSelf()
         }.start()
 
@@ -152,15 +181,15 @@ class DownloadService : Service() {
     // ---------- Download ----------
 
     private fun download(url: String, audio: Boolean, maxHeight: Int): String {
-        report("Engine tayyar ho raha hai...", 0)
+        report("Preparing engine...", 0)
         Engine.init(application) { report(it, 0) }
 
-        if (cancelRequested) throw IllegalStateException("cancelled")
+        if (cancelRequested) throw IllegalStateException("paused")
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
         cleanOldTempDirs(baseDir)
 
-        // Same link + same type + same quality ke liye hamesha wahi folder, taake ruka hua download wahin se jaari ho
+        // Same link + type + quality always uses the same folder, so a stopped download continues where it left off
         val key = Integer.toHexString((url + "|" + audio + "|" + maxHeight).hashCode())
         val tmpDir = File(baseDir, "dl_$key")
         tmpDir.mkdirs()
@@ -172,7 +201,7 @@ class DownloadService : Service() {
             request.addOption("-x")
             request.addOption("--audio-format", "mp3")
         } else {
-            // H.264 video + M4A audio ko tarjeeh do taake har phone par video chale
+            // Prefer H.264 video + M4A audio so the video plays on every phone
             val format = if (maxHeight > 0) {
                 "bv*[height<=$maxHeight]+ba/b[height<=$maxHeight]/b"
             } else {
@@ -183,9 +212,9 @@ class DownloadService : Service() {
             request.addOption("--merge-output-format", "mp4")
         }
 
-        report("Download shuru ho raha hai...", 0)
+        report("Starting download...", 0)
 
-        // Beech mein error aaye (jaise YouTube ka 403) to khud wahin se dobara koshish karo
+        // If an error happens midway (for example YouTube's 403), retry automatically from where it stopped
         var attempt = 1
         while (true) {
             try {
@@ -193,7 +222,7 @@ class DownloadService : Service() {
                     YoutubeDL.getInstance().execute(request, TASK_ID) { progress, _, _ ->
                         val p = progress.toInt()
                         if (p >= 0) {
-                            report("Download ho raha hai: $p%", p)
+                            report("Downloading: $p%", p)
                         }
                         if (cancelRequested) {
                             try {
@@ -208,7 +237,7 @@ class DownloadService : Service() {
             } catch (e: Throwable) {
                 if (cancelRequested || attempt >= MAX_ATTEMPTS) throw e
                 attempt++
-                report("Masla aaya, wahin se dobara koshish ho rahi hai ($attempt/$MAX_ATTEMPTS)...", lastProgress)
+                report("Error. Retrying from where it stopped ($attempt/$MAX_ATTEMPTS)...", lastProgress)
                 Thread.sleep(2000)
             }
         }
@@ -219,16 +248,16 @@ class DownloadService : Service() {
 
         if (files.isEmpty()) {
             tmpDir.deleteRecursively()
-            return "Download mukammal hua lekin koi file nahi bani."
+            return "Download finished but no file was created."
         }
 
-        report("File phone mein save ho rahi hai...", 100)
+        report("Saving file to your phone...", 100)
         val saved = files.map { saveToDownloads(it) }
         openUri = saved.first().first
         openMime = saved.first().second
         tmpDir.deleteRecursively()
 
-        return "Mukammal! Downloads/ARSmartDownloader folder mein save ho gaya:\n" +
+        return "$DONE_PREFIX Saved in Downloads/ARSmartDownloader:\n" +
             files.joinToString("\n") { it.name }
     }
 
@@ -246,7 +275,7 @@ class DownloadService : Service() {
             )
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Downloads mein file nahi ban saki")
+            ?: throw IllegalStateException("Could not create the file in Downloads")
 
         contentResolver.openOutputStream(uri)?.use { out ->
             file.inputStream().use { input -> input.copyTo(out) }
@@ -254,7 +283,7 @@ class DownloadService : Service() {
         return Pair(uri, mime)
     }
 
-    // ---------- Progress aur notifications ----------
+    // ---------- Progress and notifications ----------
 
     private fun report(message: String, progress: Int) {
         lastMessage = message
@@ -278,7 +307,7 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    /** Mukammal download ki notification dabane par video/audio seedha player mein khule. */
+    /** Tapping the "complete" notification opens the video/audio directly in a player. */
     private fun viewIntent(): PendingIntent {
         val uri = openUri ?: return openAppIntent()
         val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -291,13 +320,13 @@ class DownloadService : Service() {
         )
     }
 
-    /** Notification ke "Roko" button ke liye. */
-    private fun cancelIntent(): PendingIntent {
-        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL)
+    /** For the "Pause" button in the notification. */
+    private fun pauseIntent(): PendingIntent {
+        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE)
         return PendingIntent.getService(this, 2, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
-    /** 3 din se purane adhoore download ke temp folders saaf kar do. */
+    /** Remove temp folders of unfinished downloads that are older than 3 days. */
     private fun cleanOldTempDirs(base: File) {
         val limit = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
         base.listFiles()
@@ -318,7 +347,7 @@ class DownloadService : Service() {
     private fun buildOngoing(text: String, progress: Int) =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            // Percent title mein dikhao taake chhoti notification mein bhi nazar aaye
+            // Percent goes in the title so it is visible even in the small notification
             .setContentTitle(
                 if (progress in 1..99) "Download: $progress%" else "AR Smart Downloader"
             )
@@ -328,19 +357,22 @@ class DownloadService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent())
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Roko", cancelIntent())
+            .addAction(android.R.drawable.ic_media_pause, "Pause", pauseIntent())
             .build()
 
-    private fun notifyDone(message: String, success: Boolean, cancelled: Boolean) {
+    private fun notifyDone(message: String, success: Boolean, pausedNow: Boolean) {
         val title = when {
-            success -> "Download mukammal"
-            cancelled -> "Download roka gaya"
-            else -> "Download nakaam"
+            success -> "Download complete"
+            pausedNow -> "Download paused"
+            else -> "Download failed"
         }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(
-                if (success) android.R.drawable.stat_sys_download_done
-                else android.R.drawable.stat_notify_error
+                when {
+                    success -> android.R.drawable.stat_sys_download_done
+                    pausedNow -> android.R.drawable.ic_media_pause
+                    else -> android.R.drawable.stat_notify_error
+                }
             )
             .setContentTitle(title)
             .setContentText(message.lineSequence().firstOrNull() ?: message)
