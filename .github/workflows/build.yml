@@ -23,7 +23,13 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug
 
+      - name: APK ka naam run number ke sath rakho
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AR-Smart-Downloader-run${{ github.run_number }}.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AR-Smart-Downloader-run${{ github.run_number }}
+          path: dist/AR-Smart-Downloader-run${{ github.run_number }}.apk
+          if-no-files-found: error
