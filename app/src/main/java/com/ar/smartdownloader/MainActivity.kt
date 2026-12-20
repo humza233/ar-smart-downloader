@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         val previewCard = Ui.card(this, p)
         previewImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageResource(android.R.drawable.ic_media_play)
+            setImageResource(R.drawable.ic_play_placeholder)
             setColorFilter(p.subText)
             background = Ui.rounded(this@MainActivity, p.thumb, 12)
             clipToOutline = true
@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetPreview() {
         previewImage.scaleType = ImageView.ScaleType.CENTER
-        previewImage.setImageResource(android.R.drawable.ic_media_play)
+        previewImage.setImageResource(R.drawable.ic_play_placeholder)
         previewImage.setColorFilter(p.subText)
         previewTitle.text = "No video yet"
         previewDetails.text = "Paste a link and tap Check link & qualities."

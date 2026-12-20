@@ -235,7 +235,7 @@ object Ui {
     ): LinearLayout {
         val thumb = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageResource(if (isVideo) android.R.drawable.ic_media_play else android.R.drawable.ic_menu_gallery)
+            setImageResource(if (isVideo) R.drawable.ic_play_placeholder else R.drawable.ic_image_placeholder)
             setColorFilter(p.subText)
             background = rounded(ctx, p.thumb, 14)
             clipToOutline = true
@@ -279,11 +279,11 @@ object Ui {
     private data class NavTab(val label: String, val target: Class<out AppCompatActivity>, val icon: Int)
 
     private fun tabs(): List<NavTab> = listOf(
-        NavTab("Home", MainActivity::class.java, android.R.drawable.ic_menu_home),
-        NavTab("Downloads", DownloadsActivity::class.java, android.R.drawable.ic_menu_save),
-        NavTab("Library", LibraryActivity::class.java, android.R.drawable.ic_menu_agenda),
-        NavTab("WhatsApp Status", StatusActivity::class.java, android.R.drawable.ic_menu_share),
-        NavTab("Settings", SettingsActivity::class.java, android.R.drawable.ic_menu_preferences)
+        NavTab("Home", MainActivity::class.java, R.drawable.ic_nav_home),
+        NavTab("Downloads", DownloadsActivity::class.java, R.drawable.ic_nav_download),
+        NavTab("Library", LibraryActivity::class.java, R.drawable.ic_nav_library),
+        NavTab("WhatsApp Status", StatusActivity::class.java, R.drawable.ic_nav_whatsapp),
+        NavTab("Settings", SettingsActivity::class.java, R.drawable.ic_nav_settings)
     )
 
     /** Wraps a screen's content with the bottom navigation bar. */
