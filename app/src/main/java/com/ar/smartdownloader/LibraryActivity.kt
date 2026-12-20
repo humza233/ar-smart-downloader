@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -122,9 +123,10 @@ class LibraryActivity : AppCompatActivity() {
                 this, p, item.uri, item.isVideo,
                 Formatter.formatShortFileSize(this, item.size),
                 listOf(
-                    "Open" to { openItem(item) },
-                    "Delete" to { confirmDelete(item) }
-                )
+                    "Open" to { _: Button -> openItem(item) },
+                    "Delete" to { _: Button -> confirmDelete(item) }
+                ),
+                onThumbClick = { openItem(item) }
             )
         }
         gridHolder.addView(Ui.twoColumns(this, cells))

@@ -224,14 +224,15 @@ object Ui {
         }
     }
 
-    /** One grid cell: thumbnail with action buttons under it. */
+    /** One grid cell: thumbnail (tap to open) with action buttons under it. */
     fun mediaCell(
         ctx: Context,
         p: Palette,
         uri: Uri,
         isVideo: Boolean,
         subtitle: String,
-        actions: List<Pair<String, () -> Unit>>
+        actions: List<Pair<String, (Button) -> Unit>>,
+        onThumbClick: () -> Unit
     ): LinearLayout {
         val thumb = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER
@@ -243,6 +244,7 @@ object Ui {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(ctx, 150)
             )
+            setOnClickListener { onThumbClick() }
         }
         ThumbLoader.load(thumb, ctx, uri, isVideo)
 
@@ -250,8 +252,10 @@ object Ui {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(ctx, 8), 0, 0)
             actions.forEachIndexed { index, (label, onClick) ->
+                val button = outlineButton(ctx, p, label) {}
+                button.setOnClickListener { onClick(button) }
                 addView(
-                    outlineButton(ctx, p, label, onClick),
+                    button,
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         if (index > 0) marginStart = dp(ctx, 6)
                     }

@@ -1,6 +1,7 @@
 package com.ar.smartdownloader
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -34,7 +38,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v2.0 (new design, light/dark theme)"
+        const val APP_VERSION = "v2.2 (multi downloads, auto check)"
+        private val LINK_REGEX = Regex("^https?://\\S+$")
     }
 
     /** Video details shown in the preview card. */
@@ -45,10 +50,18 @@ class MainActivity : AppCompatActivity() {
         val thumbnail: String?
     )
 
+    /** One row of the "Downloading now" list. */
+    private class JobRow(val card: LinearLayout, val bar: ProgressBar, val message: TextView)
+
     // Quality chips. Value > 0 is a max height, 0 is best available, -1 is MP3 (audio)
     private var chipLabels: List<String> = listOf("Best", "MP3")
     private var chipValues: List<Int> = listOf(0, -1)
     private var selectedChip = 0
+
+    // The link that was last checked, and what was found for it
+    private var checkedUrl: String? = null
+    private var checkedTitle: String? = null
+    private var checkedMeta: Meta? = null
 
     private lateinit var p: Palette
     private lateinit var linkInput: EditText
@@ -56,12 +69,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var previewImage: ImageView
     private lateinit var previewTitle: TextView
     private lateinit var previewDetails: TextView
-    private lateinit var progressBar: ProgressBar
+    private lateinit var focusBar: ProgressBar
+    private lateinit var downloadButton: Button
     private lateinit var status: TextView
-    private lateinit var toggleButton: Button
+    private lateinit var jobsTitle: TextView
+    private lateinit var jobsHolder: LinearLayout
+
+    private val rows = mutableMapOf<String, JobRow>()
 
     // Buttons that are disabled while a check is running
     private val actionViews = mutableListOf<View>()
+
+    // Checks the link automatically a moment after it is pasted or shared
+    private val handler = Handler(Looper.getMainLooper())
+    private val autoCheck = Runnable {
+        val url = currentLink()
+        if (Engine.ready && isLink(url) && url != checkedUrl) onCheckLink()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Ui.applyTheme(this)
@@ -82,25 +106,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Progress from the service arrives here
-        DownloadService.listener = { message, progress ->
+        // Download changes arrive here (any thread) and are shown on the UI thread
+        Jobs.listener = { structural ->
             runOnUiThread {
-                status.text = message
-                progressBar.progress = progress
-                updateToggleButton()
+                if (structural) renderJobs() else updateJobProgress()
+                updateDownloadUi()
             }
         }
-        // Show the latest state when the app comes back to the screen
-        if (DownloadService.lastMessage.isNotEmpty()) {
-            status.text = DownloadService.lastMessage
-            progressBar.progress = DownloadService.lastProgress
-        }
-        updateToggleButton()
+        renderJobs()
+        updateDownloadUi()
     }
 
     override fun onStop() {
         super.onStop()
-        DownloadService.listener = null
+        Jobs.listener = null
     }
 
     private fun dp(value: Int): Int = Ui.dp(this, value)
@@ -151,26 +170,37 @@ class MainActivity : AppCompatActivity() {
         })
         addTo(screen, inputCard, 16)
 
-        // Quality chips (filled in after "Check link")
+        // Quality chips (filled in after the link is checked)
         chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chipScroll = HorizontalScrollView(this).apply {
+        addTo(screen, HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(chipRow)
-        }
-        addTo(screen, chipScroll, 16)
+        }, 16)
         renderChips()
 
-        // Main action
-        val downloadButton = Ui.filledButton(this, p, "Download") { onDownload() }
-        actionViews.add(downloadButton)
-        addTo(screen, downloadButton, 16)
+        // Progress bar sits just above the Download button
+        focusBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+        addTo(screen, focusBar, 16)
 
-        // Preview card: thumbnail, title and details of the link
+        downloadButton = Ui.filledButton(this, p, "Download") { onDownload() }
+        addTo(screen, downloadButton, 8)
+
+        status = TextView(this).apply {
+            text = "Starting the engine, please wait..."
+            textSize = 14f
+            setTextColor(p.subText)
+            setPadding(0, dp(8), 0, 0)
+        }
+        addTo(screen, status, 0)
+
+        // Preview card: thumbnail, title and details of the checked link
         val previewCard = Ui.card(this, p)
         previewImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageResource(R.drawable.ic_play_placeholder)
-            setColorFilter(p.subText)
             background = Ui.rounded(this@MainActivity, p.thumb, 12)
             clipToOutline = true
         }
@@ -191,24 +221,18 @@ class MainActivity : AppCompatActivity() {
         addTo(screen, previewCard, 16)
         resetPreview()
 
-        // Progress, status and pause/resume
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
+        // Downloads that are running or finished in this session (bottom of the screen)
+        jobsTitle = TextView(this).apply {
+            text = "Downloading now"
+            textSize = 18f
+            setTextColor(p.text)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(24), 0, 0)
+            visibility = View.GONE
         }
-        addTo(screen, progressBar, 16)
-
-        status = TextView(this).apply {
-            text = "Starting the engine, please wait..."
-            textSize = 14f
-            setTextColor(p.subText)
-            setPadding(0, dp(8), 0, 0)
-        }
-        addTo(screen, status, 0)
-
-        toggleButton = Ui.outlineButton(this, p, "Pause") { onTogglePause() }
-        toggleButton.isEnabled = false
-        addTo(screen, toggleButton, 12)
+        addTo(screen, jobsTitle, 0)
+        jobsHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addTo(screen, jobsHolder, 0)
 
         return ScrollView(this).apply { addView(screen) }
     }
@@ -251,19 +275,90 @@ class MainActivity : AppCompatActivity() {
         renderChips()
     }
 
-    // ---------- Preview card ----------
+    // ---------- Link handling ----------
+
+    private fun currentLink(): String = linkInput.text.toString().trim()
+
+    private fun isLink(url: String): Boolean = LINK_REGEX.matches(url)
 
     private fun onLinkChanged() {
-        resetQualities()
-        resetPreview()
+        val url = currentLink()
+        if (url != checkedUrl) {
+            resetQualities()
+            resetPreview()
+        }
+        handler.removeCallbacks(autoCheck)
+        if (isLink(url) && url != checkedUrl) handler.postDelayed(autoCheck, 800)
     }
+
+    /** Looks at the link, lists its real qualities and shows the preview card. */
+    private fun onCheckLink() {
+        val url = currentUrl() ?: return
+        runJob {
+            setStatus("Checking the link...")
+            val info = Engine.withAutoUpdate(application, { setStatus(it) }) {
+                YoutubeDL.getInstance().getInfo(url)
+            }
+
+            val formats = info.formats ?: emptyList()
+            val heights = formats
+                .filter { f -> (f.vcodec ?: "none") != "none" }
+                .map { f -> (f.height as Int?) ?: 0 }
+                .filter { it > 0 }
+                .distinct()
+                .sortedDescending()
+
+            val title = info.title ?: "(no title)"
+            val meta = fetchMeta(url)
+            runOnUiThread {
+                // Only show the result if the link is still the same one
+                if (currentLink() == url) {
+                    setQualities(heights)
+                    checkedUrl = url
+                    checkedTitle = title
+                    checkedMeta = meta
+                    showPreview(title, meta)
+                }
+            }
+
+            setStatus(
+                if (heights.isEmpty()) {
+                    "No separate video qualities were found. \"Best\" will be used."
+                } else {
+                    "Choose a quality, then tap Download."
+                }
+            )
+        }
+    }
+
+    private fun onPaste() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(this)
+            ?.toString()
+            ?.trim()
+
+        if (text.isNullOrEmpty()) {
+            status.text = "The clipboard is empty. Copy a link first."
+            return
+        }
+
+        val link = Regex("""https?://\S+""").find(text)?.value ?: text
+        linkInput.setText(link)
+        linkInput.setSelection(linkInput.text.length)
+        status.text = "Link pasted. Checking it now..."
+    }
+
+    // ---------- Preview card ----------
 
     private fun resetPreview() {
         previewImage.scaleType = ImageView.ScaleType.CENTER
         previewImage.setImageResource(R.drawable.ic_play_placeholder)
         previewImage.setColorFilter(p.subText)
         previewTitle.text = "No video yet"
-        previewDetails.text = "Paste a link and tap Check link & qualities."
+        previewDetails.text = "Paste a link and it will be checked automatically."
     }
 
     private fun showPreview(infoTitle: String, meta: Meta?) {
@@ -272,21 +367,21 @@ class MainActivity : AppCompatActivity() {
         meta?.uploader?.let { details.add("By $it") }
         meta?.durationSec?.takeIf { it > 0 }?.let { details.add(formatDuration(it)) }
         previewDetails.text = if (details.isEmpty()) "No extra details for this link." else details.joinToString("   ·   ")
-        meta?.thumbnail?.let { loadThumbnailInto(it) }
+        meta?.thumbnail?.let { loadImageUrl(it, previewImage) }
     }
 
-    private fun loadThumbnailInto(thumbUrl: String) {
+    private fun loadImageUrl(url: String, view: ImageView) {
         Thread {
             val bitmap = try {
-                URL(thumbUrl).openStream().use { BitmapFactory.decodeStream(it) }
+                URL(url).openStream().use { BitmapFactory.decodeStream(it) }
             } catch (e: Throwable) {
                 null
             }
             if (bitmap != null) {
-                previewImage.post {
-                    previewImage.scaleType = ImageView.ScaleType.CENTER_CROP
-                    previewImage.clearColorFilter()
-                    previewImage.setImageBitmap(bitmap)
+                view.post {
+                    view.scaleType = ImageView.ScaleType.CENTER_CROP
+                    view.clearColorFilter()
+                    view.setImageBitmap(bitmap)
                 }
             }
         }.start()
@@ -317,7 +412,155 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
-    // ---------- Receiving a link through Share ----------
+    // ---------- Downloads ----------
+
+    private fun onDownload() {
+        val url = currentUrl() ?: return
+        val value = chipValues.getOrElse(selectedChip) { 0 }
+        val audio = value == -1
+        val maxHeight = if (value > 0) value else 0
+
+        // Use the title and thumbnail from the check, if they belong to this link
+        val sameLink = checkedUrl == url
+        val title = if (sameLink) checkedTitle ?: url else url
+        val thumbnail = if (sameLink) checkedMeta?.thumbnail else null
+
+        if (DownloadService.start(this, url, audio, maxHeight, title, thumbnail)) {
+            status.text = "Download started. You can start another video too."
+        } else {
+            status.text = "This link and quality is already downloading."
+        }
+        updateDownloadUi()
+    }
+
+    /** The Download button and progress bar follow the latest running download. */
+    private fun updateDownloadUi() {
+        val focus = Jobs.all().lastOrNull { it.state == JobState.RUNNING }
+        if (focus == null) {
+            focusBar.visibility = View.GONE
+            downloadButton.text = "Download"
+        } else {
+            focusBar.visibility = View.VISIBLE
+            focusBar.progress = focus.progress
+            downloadButton.text = "Downloading video: ${focus.progress}%"
+        }
+    }
+
+    private fun renderJobs() {
+        jobsHolder.removeAllViews()
+        rows.clear()
+        val jobs = Jobs.all()
+        jobsTitle.visibility = if (jobs.isEmpty()) View.GONE else View.VISIBLE
+        jobs.forEach { job ->
+            val row = buildJobRow(job)
+            rows[job.id] = row
+            jobsHolder.addView(row.card, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+        }
+    }
+
+    /** Only the progress and message change; the rows are not rebuilt. */
+    private fun updateJobProgress() {
+        Jobs.all().forEach { job ->
+            rows[job.id]?.let { row ->
+                row.bar.progress = job.progress
+                row.message.text = job.message
+            }
+        }
+    }
+
+    private fun buildJobRow(job: Job): JobRow {
+        val card = Ui.card(this, p)
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageResource(R.drawable.ic_play_placeholder)
+            setColorFilter(p.subText)
+            background = Ui.rounded(this@MainActivity, p.thumb, 10)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(120), dp(68))
+        }
+        job.thumbnail?.let { loadImageUrl(it, thumb) }
+        top.addView(thumb)
+
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        info.addView(TextView(this).apply {
+            text = job.title
+            textSize = 14f
+            setTextColor(p.text)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val messageText = TextView(this).apply {
+            text = job.message
+            textSize = 12f
+            setTextColor(p.subText)
+            setPadding(0, dp(4), 0, 0)
+        }
+        info.addView(messageText)
+        top.addView(info)
+        card.addView(top)
+
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = job.progress
+        }
+        card.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+
+        // Buttons depend on the state of this download
+        val buttons = mutableListOf<Button>()
+        when (job.state) {
+            JobState.RUNNING -> buttons.add(
+                Ui.outlineButton(this, p, if (job.cancelRequested) "Pausing..." else "Pause") {
+                    DownloadService.pause(job)
+                }.apply { isEnabled = !job.cancelRequested }
+            )
+            JobState.PAUSED, JobState.FAILED -> buttons.add(
+                Ui.outlineButton(this, p, "Resume") { DownloadService.resume(this, job) }
+            )
+            JobState.DONE -> buttons.add(
+                Ui.outlineButton(this, p, "Open") { openJob(job) }
+            )
+        }
+        buttons.add(
+            Ui.outlineButton(this, p, "Remove") { Jobs.remove(job) }
+                .apply { isEnabled = job.state != JobState.RUNNING }
+        )
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        buttons.forEachIndexed { index, button ->
+            actions.addView(
+                button,
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { if (index > 0) marginStart = dp(6) }
+            )
+        }
+        card.addView(actions)
+
+        return JobRow(card, bar, messageText)
+    }
+
+    private fun openJob(job: Job) {
+        val uri = job.openUri ?: return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, job.openMime ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            status.text = "No app found that can open this file."
+        }
+    }
+
+    // ---------- Share, engine and helpers ----------
 
     private fun handleShareIntent(source: Intent?) {
         val shared = source ?: return
@@ -326,27 +569,25 @@ class MainActivity : AppCompatActivity() {
 
         val link = Regex("""https?://\S+""").find(text)?.value ?: text.trim()
         linkInput.setText(link)
-        status.text = "Link received. Tap \"Check link & qualities\" or just download."
+        status.text = "Link received. Checking it now..."
 
         // Do not handle the same share again (for example after rotating the screen)
         setIntent(Intent())
     }
 
-    // ---------- Engine ----------
-
     private fun startEngine() {
         Thread {
             try {
                 Engine.init(application) { setStatus(it) }
-                if (!DownloadService.running && DownloadService.lastMessage.isEmpty()) {
-                    runOnUiThread {
-                        status.text = if (linkInput.text.isNullOrBlank()) {
-                            "Engine is ready. Paste a link to begin."
-                        } else {
-                            "Engine is ready. Choose a quality and tap Download."
-                        }
+                runOnUiThread {
+                    status.text = if (currentLink().isBlank()) {
+                        "Engine is ready. Paste a link to begin."
+                    } else {
+                        "Engine is ready. Checking your link..."
                     }
                 }
+                // A link that was pasted or shared before the engine was ready is checked now
+                handler.post(autoCheck)
             } catch (e: Throwable) {
                 setStatus("Engine failed to start: ${e.message}")
             }
@@ -378,118 +619,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentUrl(): String? {
-        val url = linkInput.text.toString().trim()
+        val url = currentLink()
         if (url.isEmpty()) {
             setStatus("Paste a link first.")
             return null
         }
         return url
-    }
-
-    // ---------- Actions ----------
-
-    private fun onPaste() {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val text = clipboard.primaryClip
-            ?.takeIf { it.itemCount > 0 }
-            ?.getItemAt(0)
-            ?.coerceToText(this)
-            ?.toString()
-            ?.trim()
-
-        if (text.isNullOrEmpty()) {
-            status.text = "The clipboard is empty. Copy a link first."
-            return
-        }
-
-        val link = Regex("""https?://\S+""").find(text)?.value ?: text
-        linkInput.setText(link)
-        linkInput.setSelection(linkInput.text.length)
-        status.text = "Link pasted. Tap \"Check link & qualities\" or just download."
-    }
-
-    /** Looks at the link, lists its real qualities and shows the preview card. */
-    private fun onCheckLink() {
-        val url = currentUrl() ?: return
-        runJob {
-            setStatus("Checking the link...")
-            val info = Engine.withAutoUpdate(application, { setStatus(it) }) {
-                YoutubeDL.getInstance().getInfo(url)
-            }
-
-            val formats = info.formats ?: emptyList()
-            val heights = formats
-                .filter { f -> (f.vcodec ?: "none") != "none" }
-                .map { f -> (f.height as Int?) ?: 0 }
-                .filter { it > 0 }
-                .distinct()
-                .sortedDescending()
-
-            val title = info.title ?: "(no title)"
-            val meta = fetchMeta(url)
-            runOnUiThread {
-                setQualities(heights)
-                showPreview(title, meta)
-            }
-
-            setStatus(
-                if (heights.isEmpty()) {
-                    "No separate video qualities were found. \"Best\" will be used."
-                } else {
-                    "Choose a quality, then tap Download."
-                }
-            )
-        }
-    }
-
-    private fun onDownload() {
-        val url = currentUrl() ?: return
-        val value = chipValues.getOrElse(selectedChip) { 0 }
-        val audio = value == -1
-        val maxHeight = if (value > 0) value else 0
-        progressBar.progress = 0
-        if (DownloadService.start(this, url, audio, maxHeight)) {
-            status.text = "Download started. You can minimise the app; progress shows in the notification."
-            updateToggleButton()
-        } else {
-            status.text = "A download is already running. Wait for it to finish or pause it."
-        }
-    }
-
-    /** One button: "Pause" while downloading, "Resume" after pausing. */
-    private fun updateToggleButton() {
-        runOnUiThread {
-            when {
-                DownloadService.running -> {
-                    toggleButton.text = "Pause"
-                    toggleButton.isEnabled = true
-                }
-                DownloadService.paused -> {
-                    toggleButton.text = "Resume"
-                    toggleButton.isEnabled = true
-                }
-                else -> {
-                    toggleButton.text = "Pause"
-                    toggleButton.isEnabled = false
-                }
-            }
-        }
-    }
-
-    private fun onTogglePause() {
-        if (DownloadService.running) {
-            DownloadService.requestPause()
-            status.text = "Pausing..."
-        } else if (DownloadService.paused) {
-            if (DownloadService.resume(this)) {
-                status.text = "Resuming..."
-                updateToggleButton()
-            } else {
-                status.text = "Nothing to resume."
-            }
-        } else {
-            status.text = "There is no download to pause or resume."
-        }
     }
 
     private fun askNotificationPermission() {

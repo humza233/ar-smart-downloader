@@ -1,5 +1,6 @@
 package com.ar.smartdownloader
 
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.text.format.Formatter
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -138,11 +140,19 @@ class StatusActivity : AppCompatActivity() {
             return
         }
 
+        val savedNames = savedStatusNames()
         val cells = visible.map { item ->
+            val saved = savedNames.contains(item.name)
+            val action: Pair<String, (Button) -> Unit> = if (saved) {
+                "Saved" to { _: Button -> }
+            } else {
+                "Save" to { button: Button -> saveItem(item, button) }
+            }
             Ui.mediaCell(
                 this, p, item.uri, item.isVideo,
                 Formatter.formatShortFileSize(this, item.size),
-                listOf("Save" to { saveItem(item) })
+                listOf(action),
+                onThumbClick = { openItem(item) }
             )
         }
         gridHolder.addView(Ui.twoColumns(this, cells))
@@ -270,17 +280,45 @@ class StatusActivity : AppCompatActivity() {
 
     // ---------- Actions ----------
 
-    private fun saveItem(item: Item) {
-        message.text = "Saving ${item.name}..."
+    /** Saves quietly: the Save button changes to "Saved", no popup. */
+    private fun saveItem(item: Item, button: Button) {
         Thread {
-            val result = try {
+            try {
                 copyToStatuses(item)
-                "Saved: ${item.name}"
+                runOnUiThread {
+                    button.text = "Saved"
+                    button.isEnabled = false
+                }
             } catch (e: Throwable) {
-                "Could not save: ${e.message}"
+                runOnUiThread { message.text = "Could not save ${item.name}: ${e.message}" }
             }
-            runOnUiThread { message.text = result }
         }.start()
+    }
+
+    private fun openItem(item: Item) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(item.uri, item.mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            message.text = "No app found that can open this file."
+        }
+    }
+
+    private fun savedStatusNames(): Set<String> {
+        val names = mutableSetOf<String>()
+        contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+            arrayOf(Ui.statusRelPath() + "%"),
+            null
+        )?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { names.add(it) }
+        }
+        return names
     }
 
     private fun saveAll() {
@@ -308,6 +346,7 @@ class StatusActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 message.text = "Save all finished: $saved saved, $skipped already saved, $failed failed."
+                renderAll()
             }
         }.start()
     }
