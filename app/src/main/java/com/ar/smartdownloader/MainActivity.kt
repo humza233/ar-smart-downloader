@@ -12,14 +12,13 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
@@ -28,32 +27,47 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
 import java.net.URL
 
+private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+
 class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v1.8 (status photos & videos, link preview)"
-        private const val DEFAULT_QUALITY_LABEL = "Best available (auto)"
+        const val APP_VERSION = "v2.0 (new design, light/dark theme)"
     }
 
-    // Filled in by "Check link & qualities"; height 0 means best available
-    private var qualityLabels: List<String> = listOf(DEFAULT_QUALITY_LABEL)
-    private var qualityHeights: List<Int> = listOf(0)
+    /** Video details shown in the preview card. */
+    private data class Meta(
+        val title: String?,
+        val uploader: String?,
+        val durationSec: Long,
+        val thumbnail: String?
+    )
 
+    // Quality chips. Value > 0 is a max height, 0 is best available, -1 is MP3 (audio)
+    private var chipLabels: List<String> = listOf("Best", "MP3")
+    private var chipValues: List<Int> = listOf(0, -1)
+    private var selectedChip = 0
+
+    private lateinit var p: Palette
     private lateinit var linkInput: EditText
-    private lateinit var qualitySpinner: Spinner
-    private lateinit var toggleButton: Button
-    private lateinit var status: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var previewCard: LinearLayout
+    private lateinit var chipRow: LinearLayout
     private lateinit var previewImage: ImageView
     private lateinit var previewTitle: TextView
     private lateinit var previewDetails: TextView
-    private val buttons = mutableListOf<Button>()
+    private lateinit var progressBar: ProgressBar
+    private lateinit var status: TextView
+    private lateinit var toggleButton: Button
+
+    // Buttons that are disabled while a check is running
+    private val actionViews = mutableListOf<View>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.applyTheme(this)
         super.onCreate(savedInstanceState)
-        buildUi()
+        p = Palette(this)
+        setContentView(Ui.frame(this, Ui.TAB_HOME, buildScreen()))
         askNotificationPermission()
         startEngine()
         handleShareIntent(intent)
@@ -89,159 +103,176 @@ class MainActivity : AppCompatActivity() {
         DownloadService.listener = null
     }
 
-    // ---------- Receiving a link through Share ----------
+    private fun dp(value: Int): Int = Ui.dp(this, value)
 
-    private fun handleShareIntent(source: Intent?) {
-        val shared = source ?: return
-        if (shared.action != Intent.ACTION_SEND) return
-        val text = shared.getStringExtra(Intent.EXTRA_TEXT) ?: return
-
-        val link = Regex("""https?://\S+""").find(text)?.value ?: text.trim()
-        linkInput.setText(link)
-        status.text = "Link received. Tap \"Check link & qualities\" or just download."
-
-        // Do not handle the same share again (for example after rotating the screen)
-        setIntent(Intent())
+    private fun addTo(parent: LinearLayout, view: View, topDp: Int) {
+        parent.addView(view, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(topDp) })
     }
 
-    // ---------- UI ----------
+    // ---------- Screen ----------
 
-    private fun buildUi() {
-        val layout = LinearLayout(this).apply {
+    private fun buildScreen(): View {
+        val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
+        screen.addView(Ui.header(this, p, "Video Saver", "Paste a link, pick a quality, download."))
 
-        val density = resources.displayMetrics.density
-        val logoView = ImageView(this).apply {
-            setImageResource(R.drawable.app_logo)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val size = (150 * density).toInt()
-            layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = (16 * density).toInt()
-            }
+        // Link input card
+        val inputCard = Ui.card(this, p)
+        inputCard.addView(Ui.label(this, p, "Video link"))
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
         }
-
-        val versionLabel = TextView(this).apply {
-            text = "Version: $APP_VERSION"
-            textSize = 13f
-            setPadding(0, 0, 0, 24)
-        }
-
         linkInput = EditText(this).apply {
-            hint = "Paste or type a video/audio link"
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            // A new link means the old quality list no longer applies
-            doAfterTextChanged { resetQualities(); hidePreview() }
+            hint = "Paste video URL"
+            setHintTextColor(p.subText)
+            setTextColor(p.text)
+            textSize = 15f
+            isSingleLine = true
+            background = Ui.rounded(this@MainActivity, p.field, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            doAfterTextChanged { onLinkChanged() }
         }
+        inputRow.addView(linkInput, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val pasteButton = Ui.textButton(this, p, "Paste") { onPaste() }
+        actionViews.add(pasteButton)
+        inputRow.addView(pasteButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        inputCard.addView(inputRow)
 
-        buildPreviewCard(density)
-        val qualityLabel = TextView(this).apply {
-            text = "Video quality:"
-            textSize = 14f
-            setPadding(0, 16, 0, 0)
+        val checkButton = Ui.textButton(this, p, "Check link & qualities") { onCheckLink() }
+        actionViews.add(checkButton)
+        inputCard.addView(checkButton, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+            gravity = Gravity.END
+            topMargin = dp(4)
+        })
+        addTo(screen, inputCard, 16)
+
+        // Quality chips (filled in after "Check link")
+        chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
         }
+        addTo(screen, chipScroll, 16)
+        renderChips()
 
-        qualitySpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                qualityLabels
-            )
+        // Main action
+        val downloadButton = Ui.filledButton(this, p, "Download") { onDownload() }
+        actionViews.add(downloadButton)
+        addTo(screen, downloadButton, 16)
+
+        // Preview card: thumbnail, title and details of the link
+        val previewCard = Ui.card(this, p)
+        previewImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageResource(android.R.drawable.ic_media_play)
+            setColorFilter(p.subText)
+            background = Ui.rounded(this@MainActivity, p.thumb, 12)
+            clipToOutline = true
         }
-
-        toggleButton = Button(this).apply {
-            text = "Pause"
-            isEnabled = false
-            setOnClickListener { onTogglePause() }
+        previewCard.addView(previewImage, LinearLayout.LayoutParams(MATCH, dp(190)))
+        previewTitle = TextView(this).apply {
+            textSize = 16f
+            setTextColor(p.text)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(12), 0, 0)
         }
+        previewDetails = TextView(this).apply {
+            textSize = 13f
+            setTextColor(p.subText)
+            setPadding(0, dp(4), 0, 0)
+        }
+        previewCard.addView(previewTitle)
+        previewCard.addView(previewDetails)
+        addTo(screen, previewCard, 16)
+        resetPreview()
 
+        // Progress, status and pause/resume
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
         }
+        addTo(screen, progressBar, 16)
 
         status = TextView(this).apply {
             text = "Starting the engine, please wait..."
-            textSize = 16f
-            setPadding(0, 32, 0, 0)
+            textSize = 14f
+            setTextColor(p.subText)
+            setPadding(0, dp(8), 0, 0)
         }
+        addTo(screen, status, 0)
 
-        layout.addView(logoView)
-        layout.addView(versionLabel)
-        layout.addView(linkInput)
-        layout.addView(makeButton("Paste link") { onPaste() })
-        layout.addView(makeButton("Check link & qualities") { onCheckLink() })
-        layout.addView(previewCard)
-        layout.addView(qualityLabel)
-        layout.addView(qualitySpinner)
-        layout.addView(makeButton("Download video (MP4)") { onDownload(audio = false) })
-        layout.addView(makeButton("Download audio (MP3)") { onDownload(audio = true) })
-        layout.addView(toggleButton)
-        layout.addView(makeButton("My downloads") { onOpenDownloads() })
-        layout.addView(makeButton("WhatsApp Statuses") { onOpenStatuses() })
-        layout.addView(makeButton("Update engine") { onUpdateEngine() })
-        layout.addView(progressBar)
-        layout.addView(status)
+        toggleButton = Ui.outlineButton(this, p, "Pause") { onTogglePause() }
+        toggleButton.isEnabled = false
+        addTo(screen, toggleButton, 12)
 
-        val scroll = ScrollView(this)
-        scroll.addView(layout)
-        setContentView(scroll)
+        return ScrollView(this).apply { addView(screen) }
     }
 
-    // ---------- Link preview (thumbnail, title, details) ----------
+    // ---------- Quality chips ----------
 
-    private data class Meta(
-        val title: String?,
-        val uploader: String?,
-        val durationSec: Long,
-        val thumbnail: String?
-    )
-
-    private fun buildPreviewCard(density: Float) {
-        previewImage = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFFEEEEEE.toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (200 * density).toInt()
+    private fun renderChips() {
+        chipRow.removeAllViews()
+        chipLabels.forEachIndexed { index, label ->
+            chipRow.addView(
+                Ui.chip(this, p, label, index == selectedChip) { selectChip(index) },
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) }
             )
         }
-        previewTitle = TextView(this).apply {
-            textSize = 16f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, (8 * density).toInt(), 0, 0)
+    }
+
+    private fun selectChip(index: Int) {
+        selectedChip = index
+        renderChips()
+    }
+
+    /** Shows the top three qualities the link really has, plus MP3. */
+    private fun setQualities(heights: List<Int>) {
+        val top = heights.take(3)
+        if (top.isEmpty()) {
+            chipLabels = listOf("Best", "MP3")
+            chipValues = listOf(0, -1)
+        } else {
+            chipLabels = top.map { "${it}p" } + "MP3"
+            chipValues = top + -1
         }
-        previewDetails = TextView(this).apply {
-            textSize = 13f
-        }
-        previewCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(0, (16 * density).toInt(), 0, 0)
-            addView(previewImage)
-            addView(previewTitle)
-            addView(previewDetails)
-        }
+        selectedChip = 0
+        renderChips()
+    }
+
+    private fun resetQualities() {
+        chipLabels = listOf("Best", "MP3")
+        chipValues = listOf(0, -1)
+        selectedChip = 0
+        renderChips()
+    }
+
+    // ---------- Preview card ----------
+
+    private fun onLinkChanged() {
+        resetQualities()
+        resetPreview()
+    }
+
+    private fun resetPreview() {
+        previewImage.scaleType = ImageView.ScaleType.CENTER
+        previewImage.setImageResource(android.R.drawable.ic_media_play)
+        previewImage.setColorFilter(p.subText)
+        previewTitle.text = "No video yet"
+        previewDetails.text = "Paste a link and tap Check link & qualities."
     }
 
     private fun showPreview(infoTitle: String, meta: Meta?) {
         previewTitle.text = meta?.title ?: infoTitle
         val details = mutableListOf<String>()
         meta?.uploader?.let { details.add("By $it") }
-        meta?.durationSec?.takeIf { it > 0 }?.let { details.add("Length ${formatDuration(it)}") }
-        previewDetails.text = details.joinToString("   ·   ")
-        previewImage.setImageResource(R.drawable.app_logo)
-        previewCard.visibility = View.VISIBLE
+        meta?.durationSec?.takeIf { it > 0 }?.let { details.add(formatDuration(it)) }
+        previewDetails.text = if (details.isEmpty()) "No extra details for this link." else details.joinToString("   ·   ")
         meta?.thumbnail?.let { loadThumbnailInto(it) }
-    }
-
-    private fun hidePreview() {
-        previewCard.visibility = View.GONE
     }
 
     private fun loadThumbnailInto(thumbUrl: String) {
@@ -251,7 +282,13 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Throwable) {
                 null
             }
-            if (bitmap != null) runOnUiThread { previewImage.setImageBitmap(bitmap) }
+            if (bitmap != null) {
+                previewImage.post {
+                    previewImage.scaleType = ImageView.ScaleType.CENTER_CROP
+                    previewImage.clearColorFilter()
+                    previewImage.setImageBitmap(bitmap)
+                }
+            }
         }.start()
     }
 
@@ -280,64 +317,19 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
-    private fun makeButton(label: String, onClick: () -> Unit): Button {
-        val b = Button(this).apply {
-            text = label
-            setOnClickListener { onClick() }
-        }
-        buttons.add(b)
-        return b
-    }
+    // ---------- Receiving a link through Share ----------
 
-    private fun setStatus(message: String) {
-        runOnUiThread { status.text = message }
-    }
+    private fun handleShareIntent(source: Intent?) {
+        val shared = source ?: return
+        if (shared.action != Intent.ACTION_SEND) return
+        val text = shared.getStringExtra(Intent.EXTRA_TEXT) ?: return
 
-    private fun setBusy(busy: Boolean) {
-        runOnUiThread { buttons.forEach { it.isEnabled = !busy } }
-    }
+        val link = Regex("""https?://\S+""").find(text)?.value ?: text.trim()
+        linkInput.setText(link)
+        status.text = "Link received. Tap \"Check link & qualities\" or just download."
 
-    /** One button: "Pause" while downloading, "Resume" after pausing. */
-    private fun updateToggleButton() {
-        runOnUiThread {
-            when {
-                DownloadService.running -> {
-                    toggleButton.text = "Pause"
-                    toggleButton.isEnabled = true
-                }
-                DownloadService.paused -> {
-                    toggleButton.text = "Resume"
-                    toggleButton.isEnabled = true
-                }
-                else -> {
-                    toggleButton.text = "Pause"
-                    toggleButton.isEnabled = false
-                }
-            }
-        }
-    }
-
-    private fun setQualities(heights: List<Int>) {
-        qualityLabels = listOf(DEFAULT_QUALITY_LABEL) + heights.map { "${it}p" }
-        qualityHeights = listOf(0) + heights
-        qualitySpinner.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            qualityLabels
-        )
-    }
-
-    private fun resetQualities() {
-        if (qualityHeights.size > 1) setQualities(emptyList())
-    }
-
-    private fun askNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
-        }
+        // Do not handle the same share again (for example after rotating the screen)
+        setIntent(Intent())
     }
 
     // ---------- Engine ----------
@@ -359,6 +351,14 @@ class MainActivity : AppCompatActivity() {
                 setStatus("Engine failed to start: ${e.message}")
             }
         }.start()
+    }
+
+    private fun setStatus(message: String) {
+        runOnUiThread { status.text = message }
+    }
+
+    private fun setBusy(busy: Boolean) {
+        runOnUiThread { actionViews.forEach { it.isEnabled = !busy } }
     }
 
     private fun runJob(block: () -> Unit) {
@@ -408,7 +408,7 @@ class MainActivity : AppCompatActivity() {
         status.text = "Link pasted. Tap \"Check link & qualities\" or just download."
     }
 
-    /** Looks at the link and lists the video qualities that are actually available. */
+    /** Looks at the link, lists its real qualities and shows the preview card. */
     private fun onCheckLink() {
         val url = currentUrl() ?: return
         runJob {
@@ -431,27 +431,48 @@ class MainActivity : AppCompatActivity() {
                 setQualities(heights)
                 showPreview(title, meta)
             }
-            if (heights.isEmpty()) {
-                setStatus("Title: $title\n\nNo separate video qualities were found. \"Best available\" will be used.")
-            } else {
-                setStatus(
-                    "Title: $title\n\nAvailable qualities: " +
-                        heights.joinToString(", ") { "${it}p" } +
-                        "\n\nChoose a quality, then tap Download."
-                )
-            }
+
+            setStatus(
+                if (heights.isEmpty()) {
+                    "No separate video qualities were found. \"Best\" will be used."
+                } else {
+                    "Choose a quality, then tap Download."
+                }
+            )
         }
     }
 
-    private fun onDownload(audio: Boolean) {
+    private fun onDownload() {
         val url = currentUrl() ?: return
-        val maxHeight = qualityHeights.getOrElse(qualitySpinner.selectedItemPosition) { 0 }
+        val value = chipValues.getOrElse(selectedChip) { 0 }
+        val audio = value == -1
+        val maxHeight = if (value > 0) value else 0
         progressBar.progress = 0
         if (DownloadService.start(this, url, audio, maxHeight)) {
             status.text = "Download started. You can minimise the app; progress shows in the notification."
             updateToggleButton()
         } else {
             status.text = "A download is already running. Wait for it to finish or pause it."
+        }
+    }
+
+    /** One button: "Pause" while downloading, "Resume" after pausing. */
+    private fun updateToggleButton() {
+        runOnUiThread {
+            when {
+                DownloadService.running -> {
+                    toggleButton.text = "Pause"
+                    toggleButton.isEnabled = true
+                }
+                DownloadService.paused -> {
+                    toggleButton.text = "Resume"
+                    toggleButton.isEnabled = true
+                }
+                else -> {
+                    toggleButton.text = "Pause"
+                    toggleButton.isEnabled = false
+                }
+            }
         }
     }
 
@@ -471,19 +492,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun onOpenDownloads() {
-        startActivity(Intent(this, DownloadsActivity::class.java))
-    }
-
-    private fun onOpenStatuses() {
-        startActivity(Intent(this, StatusActivity::class.java))
-    }
-
-    private fun onUpdateEngine() {
-        runJob {
-            setStatus("Updating the engine...")
-            val result = Engine.updateEngine(application)
-            setStatus("Engine update finished: $result")
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
     }
 }

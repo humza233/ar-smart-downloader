@@ -3,71 +3,46 @@ package com.ar.smartdownloader
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.provider.MediaStore
+import android.text.TextUtils
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.LinearLayout
-import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
-/** Files downloaded by this app: tap to open, long-press to delete. */
+private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+
+/** Videos and audio downloaded from links: tap Open, or Delete to remove. */
 class DownloadsActivity : AppCompatActivity() {
 
     private data class Item(val uri: Uri, val name: String, val size: Long, val mime: String)
 
-    private val items = mutableListOf<Item>()
-    private lateinit var listAdapter: ArrayAdapter<String>
-    private lateinit var emptyText: TextView
+    private lateinit var p: Palette
+    private lateinit var list: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.applyTheme(this)
         super.onCreate(savedInstanceState)
-        title = "My downloads"
+        p = Palette(this)
 
-        val layout = LinearLayout(this).apply {
+        val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
+        screen.addView(Ui.header(this, p, "Downloads", "Videos and audio you downloaded."))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        screen.addView(list, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
 
-        val hint = TextView(this).apply {
-            text = "Tap to open, long-press to delete."
-            textSize = 13f
-            setPadding(0, 0, 0, 16)
-        }
-
-        listAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
-
-        val listView = ListView(this).apply {
-            adapter = listAdapter
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-            setOnItemClickListener { _, _, position, _ -> openItem(items[position]) }
-            setOnItemLongClickListener { _, _, position, _ ->
-                confirmDelete(items[position])
-                true
-            }
-        }
-
-        emptyText = TextView(this).apply {
-            text = "No downloads yet."
-            textSize = 16f
-            visibility = View.GONE
-        }
-
-        layout.addView(hint)
-        layout.addView(emptyText)
-        layout.addView(listView)
-        setContentView(layout)
+        setContentView(Ui.frame(this, Ui.TAB_DOWNLOADS, ScrollView(this).apply { addView(screen) }))
     }
 
     override fun onResume() {
@@ -75,51 +50,84 @@ class DownloadsActivity : AppCompatActivity() {
         refresh()
     }
 
+    private fun dp(value: Int): Int = Ui.dp(this, value)
+
     private fun refresh() {
-        items.clear()
-
-        val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME,
-            MediaStore.Downloads.SIZE,
-            MediaStore.Downloads.MIME_TYPE
-        )
-        val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader%")
-
+        val items = mutableListOf<Item>()
         contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            projection,
-            selection,
-            args,
+            arrayOf(
+                MediaStore.Downloads._ID,
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.SIZE,
+                MediaStore.Downloads.MIME_TYPE
+            ),
+            // Only link downloads: the Statuses sub-folder belongs to the Library tab
+            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.RELATIVE_PATH} NOT LIKE ?",
+            arrayOf(Ui.downloadsRelPath() + "%", Ui.statusRelPath() + "%"),
             "${MediaStore.Downloads.DATE_ADDED} DESC"
         )?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-            val sizeCol = c.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-            val mimeCol = c.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
             while (c.moveToNext()) {
-                val uri = ContentUris.withAppendedId(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    c.getLong(idCol)
-                )
                 items.add(
                     Item(
-                        uri,
-                        c.getString(nameCol) ?: "file",
-                        c.getLong(sizeCol),
-                        c.getString(mimeCol) ?: "*/*"
+                        ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
+                        c.getString(1) ?: "file",
+                        c.getLong(2),
+                        c.getString(3) ?: "*/*"
                     )
                 )
             }
         }
 
-        listAdapter.clear()
-        listAdapter.addAll(
-            items.map { "${it.name}\n${Formatter.formatShortFileSize(this, it.size)}" }
+        list.removeAllViews()
+        if (items.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "No downloads yet."
+                textSize = 14f
+                setTextColor(p.subText)
+            })
+            return
+        }
+        items.forEach { item ->
+            list.addView(
+                buildCard(item),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) }
+            )
+        }
+    }
+
+    private fun buildCard(item: Item): View {
+        val card = Ui.card(this, p)
+        card.addView(TextView(this).apply {
+            text = item.name
+            textSize = 15f
+            setTextColor(p.text)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val kind = if (item.mime.startsWith("audio/")) "Audio" else "Video"
+        card.addView(TextView(this).apply {
+            text = "$kind  •  ${Formatter.formatShortFileSize(this@DownloadsActivity, item.size)}"
+            textSize = 12f
+            setTextColor(p.subText)
+            setPadding(0, dp(4), 0, 0)
+        })
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        actions.addView(
+            Ui.outlineButton(this, p, "Open") { openItem(item) },
+            LinearLayout.LayoutParams(0, WRAP, 1f)
         )
-        listAdapter.notifyDataSetChanged()
-        emptyText.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        actions.addView(
+            Ui.outlineButton(this, p, "Delete") { confirmDelete(item) },
+            LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(8) }
+        )
+        card.addView(actions)
+        return card
     }
 
     private fun openItem(item: Item) {

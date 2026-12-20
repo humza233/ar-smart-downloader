@@ -10,7 +10,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="AR Smart Downloader"
-        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+        android:theme="@style/Theme.SmartDownloader">
 
         <activity
             android:name=".MainActivity"
@@ -31,13 +31,19 @@
 
         <activity
             android:name=".DownloadsActivity"
-            android:exported="false"
-            android:label="My downloads" />
+            android:exported="false" />
+
+        <activity
+            android:name=".LibraryActivity"
+            android:exported="false" />
 
         <activity
             android:name=".StatusActivity"
-            android:exported="false"
-            android:label="WhatsApp Statuses" />
+            android:exported="false" />
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false" />
 
         <service
             android:name=".DownloadService"

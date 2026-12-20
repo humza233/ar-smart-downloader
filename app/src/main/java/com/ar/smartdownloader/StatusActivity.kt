@@ -1,34 +1,26 @@
 package com.ar.smartdownloader
 
-import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Typeface
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
-import android.text.TextUtils
 import android.text.format.Formatter
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
-/** Shows WhatsApp status photos and videos in two tabs, with thumbnails, Save and Open. */
+private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+
+/** WhatsApp statuses: Images / Videos grid with Save buttons. */
 class StatusActivity : AppCompatActivity() {
 
     companion object {
@@ -36,9 +28,8 @@ class StatusActivity : AppCompatActivity() {
         private const val KEY_TREE = "tree_uri"
         private const val REQ_PICK_FOLDER = 201
         private const val STATUSES_DIR = ".Statuses"
-        private const val THUMB_PX = 360
         private const val NO_STATUS_MESSAGE =
-            "Koi status nahi mila. Check karein ke sahi .Statuses folder select hua hai aur WhatsApp mein Media visibility ON hai."
+            "No statuses found. Make sure the .Statuses folder is selected and WhatsApp Media visibility is ON."
     }
 
     private data class Child(val id: String, val name: String, val mime: String, val size: Long, val modified: Long)
@@ -55,18 +46,17 @@ class StatusActivity : AppCompatActivity() {
 
     private val allItems = mutableListOf<Item>()
     private var showVideos = false
-    private val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
-    private val thumbPool: ExecutorService = Executors.newFixedThreadPool(3)
 
-    private lateinit var status: TextView
-    private lateinit var photosTab: Button
-    private lateinit var videosTab: Button
-    private lateinit var cardList: LinearLayout
+    private lateinit var p: Palette
+    private lateinit var message: TextView
+    private lateinit var segmentHolder: LinearLayout
+    private lateinit var gridHolder: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.applyTheme(this)
         super.onCreate(savedInstanceState)
-        title = "WhatsApp Statuses"
-        buildUi()
+        p = Palette(this)
+        setContentView(Ui.frame(this, Ui.TAB_STATUS, buildScreen()))
     }
 
     override fun onResume() {
@@ -74,188 +64,99 @@ class StatusActivity : AppCompatActivity() {
         loadStatuses()
     }
 
-    override fun onDestroy() {
-        thumbPool.shutdownNow()
-        super.onDestroy()
+    private fun dp(value: Int): Int = Ui.dp(this, value)
+
+    private fun addTo(parent: LinearLayout, view: View, topDp: Int) {
+        parent.addView(view, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(topDp) })
     }
 
-    // ---------- UI ----------
+    // ---------- Screen ----------
 
-    private fun buildUi() {
-        val pad = (16 * resources.displayMetrics.density).toInt()
-
-        val root = LinearLayout(this).apply {
+    private fun buildScreen(): View {
+        val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
-        val hint = TextView(this).apply {
-            text = "Pehli dafa WhatsApp ka .Statuses folder select karein. Path: Android > media > com.whatsapp > WhatsApp > Media > .Statuses"
-            textSize = 13f
-            setPadding(0, 0, 0, pad / 2)
-        }
-        photosTab = button("Photos") { selectTab(videos = false) }
-        videosTab = button("Videos") { selectTab(videos = true) }
-        val tabRow = LinearLayout(this).apply {
+        screen.addView(Ui.header(this, p, "WhatsApp Status", "Save statuses you have viewed."))
+
+        val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(photosTab, weighted())
-            addView(videosTab, weighted())
+            gravity = Gravity.END
         }
-        status = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, pad / 2, 0, pad / 2)
+        actionRow.addView(Ui.textButton(this, p, "Change folder") { pickFolder() })
+        actionRow.addView(Ui.textButton(this, p, "Refresh") { loadStatuses() })
+        addTo(screen, actionRow, 0)
+
+        message = TextView(this).apply {
+            textSize = 13f
+            setTextColor(p.subText)
+            setPadding(0, dp(4), 0, 0)
         }
-        cardList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(cardList)
+        addTo(screen, message, 0)
+
+        segmentHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addTo(screen, segmentHolder, 12)
+
+        gridHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addTo(screen, gridHolder, 12)
+
+        val saveAllButton = Ui.outlineButton(this, p, "Save all to phone") { saveAll() }
+        addTo(screen, saveAllButton, 12)
+
+        val note = Ui.card(this, p)
+        note.addView(TextView(this).apply {
+            text = "Statuses disappear after 24 hours. Save only with the sender's permission."
+            textSize = 13f
+            setTextColor(p.subText)
+        })
+        addTo(screen, note, 16)
+
+        return ScrollView(this).apply { addView(screen) }
+    }
+
+    private fun renderAll() {
+        segmentHolder.removeAllViews()
+        segmentHolder.addView(
+            Ui.segmented(
+                this, p, "Images", "Videos", showVideos,
+                onLeft = { showVideos = false; renderAll() },
+                onRight = { showVideos = true; renderAll() }
+            )
+        )
+
+        gridHolder.removeAllViews()
+        if (savedTree() == null) {
+            gridHolder.addView(chooserCard())
+            return
         }
 
-        root.addView(hint)
-        root.addView(button("Choose WhatsApp status folder") { pickFolder() })
-        root.addView(button("Save all to phone") { saveAll() })
-        root.addView(button("Refresh") { loadStatuses() })
-        root.addView(tabRow)
-        root.addView(status)
-        root.addView(scroll)
-        setContentView(root)
-    }
-
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        setOnClickListener { onClick() }
-    }
-
-    private fun weighted() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-
-    private fun selectTab(videos: Boolean) {
-        showVideos = videos
-        renderCards()
-    }
-
-    private fun refreshTabs() {
-        val photoCount = allItems.count { !it.isVideo }
-        val videoCount = allItems.size - photoCount
-        photosTab.text = "Photos ($photoCount)"
-        videosTab.text = "Videos ($videoCount)"
-        // The open tab is greyed out so it is clear which one is showing
-        photosTab.isEnabled = showVideos
-        videosTab.isEnabled = !showVideos
-    }
-
-    private fun renderCards() {
-        refreshTabs()
-        cardList.removeAllViews()
         val visible = allItems.filter { it.isVideo == showVideos }
         if (visible.isEmpty()) {
-            cardList.addView(TextView(this).apply {
-                text = if (showVideos) "Koi video nahi mili." else "Koi photo nahi mili."
-                setPadding(0, 16, 0, 0)
+            gridHolder.addView(Ui.label(this, p, if (showVideos) "No videos found." else "No photos found.").apply {
+                setPadding(0, dp(16), 0, 0)
             })
             return
         }
-        visible.forEach { cardList.addView(buildCard(it)) }
+
+        val cells = visible.map { item ->
+            Ui.mediaCell(
+                this, p, item.uri, item.isVideo,
+                Formatter.formatShortFileSize(this, item.size),
+                listOf("Save" to { saveItem(item) })
+            )
+        }
+        gridHolder.addView(Ui.twoColumns(this, cells))
     }
 
-    private fun buildCard(item: Item): LinearLayout {
-        val density = resources.displayMetrics.density
-        val pad = (12 * density).toInt()
-        val thumbSize = (110 * density).toInt()
-
-        val thumb = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFFEEEEEE.toInt())
-            layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize)
-        }
-
-        val info = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(TextView(this@StatusActivity).apply {
-                text = if (item.isVideo) "VIDEO" else "PHOTO"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-            })
-            addView(TextView(this@StatusActivity).apply {
-                text = item.name
-                textSize = 14f
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            val date = if (item.modified > 0) dateFormat.format(Date(item.modified)) else ""
-            addView(TextView(this@StatusActivity).apply {
-                text = "${Formatter.formatShortFileSize(this@StatusActivity, item.size)}  •  $date"
-                textSize = 12f
-            })
-        }
-
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(thumb)
-            addView(info)
-        }
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, pad / 2, 0, 0)
-            addView(button("Save") { saveItem(item) }, weighted())
-            addView(button("Open") { openItem(item) }, weighted())
-        }
-
-        loadThumbnail(item, thumb)
-
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, pad)
-            addView(top)
-            addView(actions)
-        }
-    }
-
-    // ---------- Thumbnails (loaded in the background) ----------
-
-    private fun loadThumbnail(item: Item, view: ImageView) {
-        thumbPool.execute {
-            val bitmap = try {
-                if (item.isVideo) videoThumbnail(item.uri) else photoThumbnail(item.uri)
-            } catch (e: Throwable) {
-                null
-            }
-            if (bitmap != null && !isDestroyed) {
-                runOnUiThread { view.setImageBitmap(bitmap) }
-            }
-        }
-    }
-
-    private fun photoThumbnail(uri: Uri): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / sample > THUMB_PX * 2 || bounds.outHeight / sample > THUMB_PX * 2) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-        return bitmap?.let { scaleDown(it) }
-    }
-
-    private fun videoThumbnail(uri: Uri): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(this, uri)
-            retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { scaleDown(it) }
-        } finally {
-            retriever.release()
-        }
-    }
-
-    private fun scaleDown(bitmap: Bitmap): Bitmap {
-        val largest = maxOf(bitmap.width, bitmap.height)
-        if (largest <= THUMB_PX) return bitmap
-        val factor = THUMB_PX.toFloat() / largest
-        return Bitmap.createScaledBitmap(
-            bitmap,
-            (bitmap.width * factor).toInt().coerceAtLeast(1),
-            (bitmap.height * factor).toInt().coerceAtLeast(1),
-            true
-        )
+    private fun chooserCard(): View {
+        val card = Ui.card(this, p)
+        card.addView(TextView(this).apply {
+            text = "Choose the WhatsApp .Statuses folder once. Path: Android > media > com.whatsapp > WhatsApp > Media > .Statuses"
+            textSize = 14f
+            setTextColor(p.text)
+        })
+        addTo(card, Ui.filledButton(this, p, "Choose WhatsApp status folder") { pickFolder() }, 12)
+        return card
     }
 
     // ---------- Folder picking ----------
@@ -329,7 +230,7 @@ class StatusActivity : AppCompatActivity() {
     private fun loadStatuses() {
         val tree = savedTree()
         if (tree == null) {
-            applyItems(emptyList(), "Abhi folder select nahi kiya. Upar 'Choose WhatsApp status folder' dabayein.")
+            applyItems(emptyList(), "Choose the WhatsApp status folder to see statuses.")
             return
         }
         try {
@@ -353,54 +254,42 @@ class StatusActivity : AppCompatActivity() {
             applyItems(
                 found,
                 if (found.isEmpty()) NO_STATUS_MESSAGE
-                else "${found.size} statuses mile. Save ya Open ke liye neeche dabayein."
+                else "${found.size} statuses found (${found.count { it.isVideo }} videos)."
             )
         } catch (e: Exception) {
-            applyItems(emptyList(), "Folder access nahi ho raha. 'Choose WhatsApp status folder' dabakar dobara select karein.")
+            applyItems(emptyList(), "Folder access failed. Tap \"Change folder\" and select it again.")
         }
     }
 
-    private fun applyItems(found: List<Item>, message: String) {
+    private fun applyItems(found: List<Item>, text: String) {
         allItems.clear()
         allItems.addAll(found)
-        status.text = message
-        renderCards()
+        message.text = text
+        renderAll()
     }
 
     // ---------- Actions ----------
 
-    private fun openItem(item: Item) {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(item.uri, item.mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try {
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "No app found that can open this file.", Toast.LENGTH_LONG).show()
-        }
-    }
-
     private fun saveItem(item: Item) {
-        status.text = "Saving ${item.name}..."
+        message.text = "Saving ${item.name}..."
         Thread {
-            val message = try {
-                copyToDownloads(item)
-                "Saved: ${item.name}\nDownloads/ARSmartDownloader mein mil jayega."
+            val result = try {
+                copyToStatuses(item)
+                "Saved: ${item.name}"
             } catch (e: Throwable) {
-                "Save nahi ho saka: ${e.message}"
+                "Could not save: ${e.message}"
             }
-            runOnUiThread { status.text = message }
+            runOnUiThread { message.text = result }
         }.start()
     }
 
     private fun saveAll() {
         if (allItems.isEmpty()) {
-            Toast.makeText(this, "Save karne ke liye koi status nahi hai.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No statuses to save.", Toast.LENGTH_SHORT).show()
             return
         }
         val snapshot = allItems.toList()
-        status.text = "Saving ${snapshot.size} statuses..."
+        message.text = "Saving ${snapshot.size} statuses..."
         Thread {
             var saved = 0
             var skipped = 0
@@ -411,14 +300,14 @@ class StatusActivity : AppCompatActivity() {
                     continue
                 }
                 try {
-                    copyToDownloads(item)
+                    copyToStatuses(item)
                     saved++
                 } catch (e: Throwable) {
                     failed++
                 }
             }
             runOnUiThread {
-                status.text = "Save all khatam: $saved saved, $skipped pehle se saved thi, $failed fail."
+                message.text = "Save all finished: $saved saved, $skipped already saved, $failed failed."
             }
         }.start()
     }
@@ -428,15 +317,15 @@ class StatusActivity : AppCompatActivity() {
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.Downloads._ID),
             "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-            arrayOf(name, Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader%"),
+            arrayOf(name, Ui.statusRelPath() + "%"),
             null
         )?.use { it.count > 0 } ?: false
 
-    private fun copyToDownloads(item: Item) {
+    private fun copyToStatuses(item: Item) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, item.name)
             put(MediaStore.Downloads.MIME_TYPE, item.mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader")
+            put(MediaStore.Downloads.RELATIVE_PATH, Ui.statusRelPath())
         }
         val target = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Could not create the file in Downloads")
