@@ -5,9 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -21,12 +24,15 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v1.7 (WhatsApp status saver)"
+        const val APP_VERSION = "v1.8 (status photos & videos, link preview)"
         private const val DEFAULT_QUALITY_LABEL = "Best available (auto)"
     }
 
@@ -39,6 +45,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggleButton: Button
     private lateinit var status: TextView
     private lateinit var progressBar: ProgressBar
+    private lateinit var previewCard: LinearLayout
+    private lateinit var previewImage: ImageView
+    private lateinit var previewTitle: TextView
+    private lateinit var previewDetails: TextView
     private val buttons = mutableListOf<Button>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,9 +136,10 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
             // A new link means the old quality list no longer applies
-            doAfterTextChanged { resetQualities() }
+            doAfterTextChanged { resetQualities(); hidePreview() }
         }
 
+        buildPreviewCard(density)
         val qualityLabel = TextView(this).apply {
             text = "Video quality:"
             textSize = 14f
@@ -165,6 +176,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(linkInput)
         layout.addView(makeButton("Paste link") { onPaste() })
         layout.addView(makeButton("Check link & qualities") { onCheckLink() })
+        layout.addView(previewCard)
         layout.addView(qualityLabel)
         layout.addView(qualitySpinner)
         layout.addView(makeButton("Download video (MP4)") { onDownload(audio = false) })
@@ -179,6 +191,93 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         scroll.addView(layout)
         setContentView(scroll)
+    }
+
+    // ---------- Link preview (thumbnail, title, details) ----------
+
+    private data class Meta(
+        val title: String?,
+        val uploader: String?,
+        val durationSec: Long,
+        val thumbnail: String?
+    )
+
+    private fun buildPreviewCard(density: Float) {
+        previewImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(0xFFEEEEEE.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (200 * density).toInt()
+            )
+        }
+        previewTitle = TextView(this).apply {
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, (8 * density).toInt(), 0, 0)
+        }
+        previewDetails = TextView(this).apply {
+            textSize = 13f
+        }
+        previewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, (16 * density).toInt(), 0, 0)
+            addView(previewImage)
+            addView(previewTitle)
+            addView(previewDetails)
+        }
+    }
+
+    private fun showPreview(infoTitle: String, meta: Meta?) {
+        previewTitle.text = meta?.title ?: infoTitle
+        val details = mutableListOf<String>()
+        meta?.uploader?.let { details.add("By $it") }
+        meta?.durationSec?.takeIf { it > 0 }?.let { details.add("Length ${formatDuration(it)}") }
+        previewDetails.text = details.joinToString("   ·   ")
+        previewImage.setImageResource(R.drawable.app_logo)
+        previewCard.visibility = View.VISIBLE
+        meta?.thumbnail?.let { loadThumbnailInto(it) }
+    }
+
+    private fun hidePreview() {
+        previewCard.visibility = View.GONE
+    }
+
+    private fun loadThumbnailInto(thumbUrl: String) {
+        Thread {
+            val bitmap = try {
+                URL(thumbUrl).openStream().use { BitmapFactory.decodeStream(it) }
+            } catch (e: Throwable) {
+                null
+            }
+            if (bitmap != null) runOnUiThread { previewImage.setImageBitmap(bitmap) }
+        }.start()
+    }
+
+    private fun formatDuration(totalSeconds: Long): String {
+        val h = totalSeconds / 3600
+        val m = (totalSeconds % 3600) / 60
+        val s = totalSeconds % 60
+        return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
+    }
+
+    /** Reads title, uploader, length and thumbnail for the link. Returns null if it fails. */
+    private fun fetchMeta(url: String): Meta? = try {
+        val request = YoutubeDLRequest(url).apply {
+            addOption("--dump-single-json")
+            addOption("--skip-download")
+            addOption("--no-playlist")
+        }
+        val json = JSONObject(YoutubeDL.getInstance().execute(request).out)
+        Meta(
+            title = json.optString("title").ifBlank { null },
+            uploader = json.optString("uploader").ifBlank { null },
+            durationSec = json.optLong("duration", 0L),
+            thumbnail = json.optString("thumbnail").ifBlank { null }
+        )
+    } catch (e: Throwable) {
+        null
     }
 
     private fun makeButton(label: String, onClick: () -> Unit): Button {
@@ -326,9 +425,12 @@ class MainActivity : AppCompatActivity() {
                 .distinct()
                 .sortedDescending()
 
-            runOnUiThread { setQualities(heights) }
-
             val title = info.title ?: "(no title)"
+            val meta = fetchMeta(url)
+            runOnUiThread {
+                setQualities(heights)
+                showPreview(title, meta)
+            }
             if (heights.isEmpty()) {
                 setStatus("Title: $title\n\nNo separate video qualities were found. \"Best available\" will be used.")
             } else {
