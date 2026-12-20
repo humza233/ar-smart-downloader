@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v1.6 (English UI, paste, quality check, pause/resume)"
+        const val APP_VERSION = "v1.7 (WhatsApp status saver)"
         private const val DEFAULT_QUALITY_LABEL = "Best available (auto)"
     }
 
@@ -171,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(makeButton("Download audio (MP3)") { onDownload(audio = true) })
         layout.addView(toggleButton)
         layout.addView(makeButton("My downloads") { onOpenDownloads() })
+        layout.addView(makeButton("WhatsApp Statuses") { onOpenStatuses() })
         layout.addView(makeButton("Update engine") { onUpdateEngine() })
         layout.addView(progressBar)
         layout.addView(status)
@@ -370,6 +371,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun onOpenDownloads() {
         startActivity(Intent(this, DownloadsActivity::class.java))
+    }
+
+    private fun onOpenStatuses() {
+        startActivity(Intent(this, StatusActivity::class.java))
     }
 
     private fun onUpdateEngine() {

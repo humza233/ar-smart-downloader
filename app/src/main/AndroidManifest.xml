@@ -34,6 +34,11 @@
             android:exported="false"
             android:label="My downloads" />
 
+        <activity
+            android:name=".StatusActivity"
+            android:exported="false"
+            android:label="WhatsApp Statuses" />
+
         <service
             android:name=".DownloadService"
             android:exported="false"
