@@ -7,10 +7,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -100,6 +102,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 48, 48, 48)
         }
 
+        val density = resources.displayMetrics.density
+        val logoView = ImageView(this).apply {
+            setImageResource(R.drawable.app_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val size = (150 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = (16 * density).toInt()
+            }
+        }
+
         val versionLabel = TextView(this).apply {
             text = "Version: $APP_VERSION"
             textSize = 13f
@@ -147,6 +160,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 32, 0, 0)
         }
 
+        layout.addView(logoView)
         layout.addView(versionLabel)
         layout.addView(linkInput)
         layout.addView(makeButton("Paste link") { onPaste() })

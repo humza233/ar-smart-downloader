@@ -346,7 +346,7 @@ class DownloadService : Service() {
 
     private fun buildOngoing(text: String, progress: Int) =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_notification)
             // Percent goes in the title so it is visible even in the small notification
             .setContentTitle(
                 if (progress in 1..99) "Download: $progress%" else "AR Smart Downloader"
@@ -367,13 +367,7 @@ class DownloadService : Service() {
             else -> "Download failed"
         }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(
-                when {
-                    success -> android.R.drawable.stat_sys_download_done
-                    pausedNow -> android.R.drawable.ic_media_pause
-                    else -> android.R.drawable.stat_notify_error
-                }
-            )
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(message.lineSequence().firstOrNull() ?: message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
