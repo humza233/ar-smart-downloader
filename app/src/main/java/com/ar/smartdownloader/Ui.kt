@@ -1,397 +1,292 @@
 package com.ar.smartdownloader
 
 import android.content.Context
-import android.content.Intent
-import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.media.MediaMetadataRetriever
-import android.net.Uri
-import android.os.Environment
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
-import java.util.concurrent.Executors
 
-/** Colours for the current theme. Create it after the activity has been created. */
-class Palette(ctx: Context) {
-    val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val bg = hex(if (night) "#0D1117" else "#F4F6FA")
-    val card = hex(if (night) "#1A1F2B" else "#FFFFFF")
-    val field = hex(if (night) "#0F131B" else "#EEF1F6")
-    val text = hex(if (night) "#F9FAFB" else "#111827")
-    val subText = hex(if (night) "#9CA3AF" else "#6B7280")
-    val outline = hex(if (night) "#2E3644" else "#D5DBE5")
-    val thumb = hex(if (night) "#2A3341" else "#DDE2EA")
-    val accent = hex("#2563EB")
-    val onAccent = hex("#FFFFFF")
+/** Colours of the design, for the dark and the light theme. */
+class Palette(val dark: Boolean) {
+    val bg = c(if (dark) "#0E1116" else "#F6F8FB")
+    val card = c(if (dark) "#1A1F27" else "#FFFFFF")
+    val cardBorder = c(if (dark) "#1A1F27" else "#E2E8F0")
+    val tile = c(if (dark) "#2A3340" else "#DCE6F5")
+    val text = c(if (dark) "#F2F4F7" else "#0F172A")
+    val muted = c(if (dark) "#9AA4B2" else "#5B6B80")
+    val chipBorder = c(if (dark) "#2F3846" else "#CBD5E1")
+    val navBorder = c(if (dark) "#222A35" else "#E2E8F0")
+    val primary = c("#2563EB")
+    val link = c(if (dark) "#8AB4FF" else "#1D4ED8")
+    val green = c(if (dark) "#34D399" else "#0F9D6B")
+    val segBg = c(if (dark) "#2A3340" else "#E7EEF9")
+    val barTrack = c(if (dark) "#2A3340" else "#DCE6F5")
+    val inputBg = c(if (dark) "#0E1116" else "#F1F5F9")
 
-    private fun hex(value: String): Int = Color.parseColor(value)
+    private fun c(hex: String): Int = Color.parseColor(hex)
 }
 
-object Ui {
-    const val TAB_HOME = 0
-    const val TAB_DOWNLOADS = 1
-    const val TAB_LIBRARY = 2
-    const val TAB_STATUS = 3
-    const val TAB_SETTINGS = 4
+/** Thin rounded progress bar (6dp) like in the design. */
+class ThinBar(ctx: Context, private val track: Int, private val fill: Int) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    const val THEME_SYSTEM = 0
-    const val THEME_LIGHT = 1
-    const val THEME_DARK = 2
-
-    private const val PREFS = "ui"
-    private const val KEY_THEME = "theme"
-    private const val STATUS_FOLDER = "/ARSmartDownloader/Statuses"
-
-    /** Downloads saved from links live here; saved WhatsApp statuses go into a sub-folder. */
-    fun downloadsRelPath(): String = Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader"
-    fun statusRelPath(): String = Environment.DIRECTORY_DOWNLOADS + STATUS_FOLDER
-
-    // ---------- Theme ----------
-
-    fun savedTheme(ctx: Context): Int = prefs(ctx).getInt(KEY_THEME, THEME_SYSTEM)
-
-    fun saveTheme(ctx: Context, value: Int) {
-        prefs(ctx).edit().putInt(KEY_THEME, value).apply()
-        AppCompatDelegate.setDefaultNightMode(modeFor(value))
-    }
-
-    /** Called at the start of every screen so the chosen theme is used. */
-    fun applyTheme(ctx: Context) {
-        val mode = modeFor(savedTheme(ctx))
-        if (AppCompatDelegate.getDefaultNightMode() != mode) {
-            AppCompatDelegate.setDefaultNightMode(mode)
-        }
-    }
-
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    private fun modeFor(value: Int): Int = when (value) {
-        THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-        THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
-        else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-    }
-
-    // ---------- Building blocks ----------
-
-    fun dp(ctx: Context, value: Int): Int = (value * ctx.resources.displayMetrics.density).toInt()
-
-    fun rounded(ctx: Context, color: Int, radiusDp: Int, strokeColor: Int? = null): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(ctx, radiusDp).toFloat()
-            if (strokeColor != null) setStroke(dp(ctx, 1), strokeColor)
+    var value: Int = 0
+        set(v) {
+            field = v.coerceIn(0, 100)
+            invalidate()
         }
 
-    fun card(ctx: Context, p: Palette): LinearLayout = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(ctx, p.card, 16)
-        setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16))
-    }
-
-    fun header(ctx: Context, p: Palette, title: String, subtitle: String): LinearLayout =
-        LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(ctx, 8))
-            addView(TextView(ctx).apply {
-                text = title
-                textSize = 28f
-                setTextColor(p.text)
-                setTypeface(null, Typeface.BOLD)
-            })
-            addView(TextView(ctx).apply {
-                text = subtitle
-                textSize = 14f
-                setTextColor(p.subText)
-            })
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        val r = h / 2f
+        paint.color = track
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, paint)
+        if (value > 0) {
+            paint.color = fill
+            canvas.drawRoundRect(0f, 0f, width * value / 100f, h, r, r, paint)
         }
-
-    fun label(ctx: Context, p: Palette, value: String): TextView = TextView(ctx).apply {
-        text = value
-        textSize = 13f
-        setTextColor(p.subText)
-    }
-
-    fun filledButton(ctx: Context, p: Palette, label: String, onClick: () -> Unit): Button =
-        Button(ctx).apply {
-            text = label
-            isAllCaps = false
-            setTextColor(p.onAccent)
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(ctx, p.accent, 14)
-            minHeight = dp(ctx, 52)
-            setOnClickListener { onClick() }
-        }
-
-    fun outlineButton(ctx: Context, p: Palette, label: String, onClick: () -> Unit): Button =
-        Button(ctx).apply {
-            text = label
-            isAllCaps = false
-            setTextColor(p.accent)
-            background = rounded(ctx, Color.TRANSPARENT, 14, p.outline)
-            minHeight = dp(ctx, 44)
-            setOnClickListener { onClick() }
-        }
-
-    fun textButton(ctx: Context, p: Palette, label: String, onClick: () -> Unit): TextView =
-        TextView(ctx).apply {
-            text = label
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(p.accent)
-            setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8))
-            setOnClickListener { onClick() }
-        }
-
-    fun chip(ctx: Context, p: Palette, label: String, selected: Boolean, onClick: () -> Unit): TextView =
-        TextView(ctx).apply {
-            text = label
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(if (selected) p.onAccent else p.text)
-            background = if (selected) {
-                rounded(ctx, p.accent, 22)
-            } else {
-                rounded(ctx, Color.TRANSPARENT, 22, p.outline)
-            }
-            setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10))
-            setOnClickListener { onClick() }
-        }
-
-    /** Two-option switch (for example Images | Videos). */
-    fun segmented(
-        ctx: Context,
-        p: Palette,
-        left: String,
-        right: String,
-        rightSelected: Boolean,
-        onLeft: () -> Unit,
-        onRight: () -> Unit
-    ): LinearLayout = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        background = rounded(ctx, p.field, 14)
-        setPadding(dp(ctx, 4), dp(ctx, 4), dp(ctx, 4), dp(ctx, 4))
-        addView(
-            segment(ctx, p, left, !rightSelected, onLeft),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        addView(
-            segment(ctx, p, right, rightSelected, onRight),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-    }
-
-    private fun segment(ctx: Context, p: Palette, label: String, selected: Boolean, onClick: () -> Unit): TextView =
-        TextView(ctx).apply {
-            text = label
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(if (selected) p.onAccent else p.subText)
-            background = if (selected) rounded(ctx, p.accent, 11) else rounded(ctx, Color.TRANSPARENT, 11)
-            setPadding(0, dp(ctx, 12), 0, dp(ctx, 12))
-            setOnClickListener { onClick() }
-        }
-
-    /** Lays out cells in two columns, like the WhatsApp Status grid. */
-    fun twoColumns(ctx: Context, cells: List<View>): LinearLayout = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        cells.chunked(2).forEach { pair ->
-            addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                pair.forEach { cell ->
-                    addView(
-                        cell,
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            setMargins(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6))
-                        }
-                    )
-                }
-                if (pair.size == 1) addView(View(ctx), LinearLayout.LayoutParams(0, 0, 1f))
-            })
-        }
-    }
-
-    /** One grid cell: thumbnail (tap to open) with action buttons under it. */
-    fun mediaCell(
-        ctx: Context,
-        p: Palette,
-        uri: Uri,
-        isVideo: Boolean,
-        subtitle: String,
-        actions: List<Pair<String, (Button) -> Unit>>,
-        onThumbClick: () -> Unit
-    ): LinearLayout {
-        val thumb = ImageView(ctx).apply {
-            scaleType = ImageView.ScaleType.CENTER
-            setImageResource(if (isVideo) R.drawable.ic_play_placeholder else R.drawable.ic_image_placeholder)
-            setColorFilter(p.subText)
-            background = rounded(ctx, p.thumb, 14)
-            clipToOutline = true
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(ctx, 150)
-            )
-            setOnClickListener { onThumbClick() }
-        }
-        ThumbLoader.load(thumb, ctx, uri, isVideo)
-
-        val buttons = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(ctx, 8), 0, 0)
-            actions.forEachIndexed { index, (label, onClick) ->
-                val button = outlineButton(ctx, p, label) {}
-                button.setOnClickListener { onClick(button) }
-                addView(
-                    button,
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) marginStart = dp(ctx, 6)
-                    }
-                )
-            }
-        }
-
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(thumb)
-            if (subtitle.isNotEmpty()) {
-                addView(TextView(ctx).apply {
-                    text = subtitle
-                    textSize = 12f
-                    setTextColor(p.subText)
-                    setPadding(0, dp(ctx, 6), 0, 0)
-                })
-            }
-            addView(buttons)
-        }
-    }
-
-    // ---------- Bottom navigation and screen frame ----------
-
-    private data class NavTab(val label: String, val target: Class<out AppCompatActivity>, val icon: Int)
-
-    private fun tabs(): List<NavTab> = listOf(
-        NavTab("Home", MainActivity::class.java, R.drawable.ic_nav_home),
-        NavTab("Downloads", DownloadsActivity::class.java, R.drawable.ic_nav_download),
-        NavTab("Library", LibraryActivity::class.java, R.drawable.ic_nav_library),
-        NavTab("WhatsApp Status", StatusActivity::class.java, R.drawable.ic_nav_whatsapp),
-        NavTab("Settings", SettingsActivity::class.java, R.drawable.ic_nav_settings)
-    )
-
-    /** Wraps a screen's content with the bottom navigation bar. */
-    fun frame(activity: AppCompatActivity, selected: Int, content: View): View {
-        val p = Palette(activity)
-        activity.window.statusBarColor = p.bg
-        activity.window.navigationBarColor = p.card
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(p.bg)
-        }
-        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(bottomNav(activity, p, selected))
-        return root
-    }
-
-    private fun bottomNav(activity: AppCompatActivity, p: Palette, selected: Int): LinearLayout =
-        LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(p.card)
-            setPadding(0, dp(activity, 8), 0, dp(activity, 8))
-            tabs().forEachIndexed { index, tab ->
-                val color = if (index == selected) p.accent else p.subText
-                val item = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setOnClickListener { navigate(activity, tab.target) }
-                    addView(ImageView(activity).apply {
-                        setImageResource(tab.icon)
-                        setColorFilter(color)
-                        layoutParams = LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24))
-                    })
-                    addView(TextView(activity).apply {
-                        text = tab.label
-                        textSize = 11f
-                        gravity = Gravity.CENTER
-                        setTextColor(color)
-                    })
-                }
-                addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-        }
-
-    fun navigate(from: AppCompatActivity, target: Class<out AppCompatActivity>) {
-        if (from.javaClass == target) return
-        val intent = Intent(from, target).addFlags(
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        )
-        from.startActivity(intent)
-        from.overridePendingTransition(0, 0)
     }
 }
 
-/** Loads photo and video thumbnails in the background. */
-object ThumbLoader {
-    private const val MAX_PX = 360
-    private val pool = Executors.newFixedThreadPool(3)
+/** A thumbnail tile: rounded box, picture on top, icon in the middle. */
+class Thumb(val frame: FrameLayout, val image: ImageView, val icon: ImageView)
 
-    fun load(view: ImageView, ctx: Context, uri: Uri, isVideo: Boolean) {
-        pool.execute {
-            val bitmap = try {
-                if (isVideo) videoThumb(ctx, uri) else photoThumb(ctx, uri)
-            } catch (e: Throwable) {
-                null
-            }
-            if (bitmap != null) {
-                view.post {
-                    view.scaleType = ImageView.ScaleType.CENTER_CROP
-                    view.clearColorFilter()
-                    view.setImageBitmap(bitmap)
-                }
+fun formatDuration(totalSec: Long): String {
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
+}
+
+/** Builds the views of the design in code. */
+class Ui(val ctx: Context, val p: Palette) {
+
+    companion object {
+        const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+    }
+
+    fun dp(v: Int): Int = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
+    fun dpf(v: Int): Float = v * ctx.resources.displayMetrics.density
+
+    fun shape(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable {
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.RECTANGLE
+        g.setColor(color)
+        g.cornerRadius = dpf(radiusDp)
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor)
+        return g
+    }
+
+    /** Layout params for LinearLayout children. Sizes in px (use dp()), margins in dp. */
+    fun lp(
+        w: Int = MATCH,
+        h: Int = WRAP,
+        top: Int = 0,
+        bottom: Int = 0,
+        start: Int = 0,
+        end: Int = 0,
+        weight: Float = 0f
+    ): LinearLayout.LayoutParams {
+        val l = LinearLayout.LayoutParams(w, h, weight)
+        l.setMargins(dp(start), dp(top), dp(end), dp(bottom))
+        return l
+    }
+
+    fun tv(s: CharSequence, size: Float = 15f, color: Int = p.text, style: Int = 0): TextView {
+        val t = TextView(ctx)
+        t.text = s
+        t.textSize = size
+        t.setTextColor(color)
+        if (style == 1) t.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        if (style == 2) t.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        return t
+    }
+
+    private fun gaps(l: LinearLayout, gapDp: Int, vertical: Boolean) {
+        val d = GradientDrawable()
+        d.setColor(Color.TRANSPARENT)
+        if (vertical) d.setSize(1, dp(gapDp)) else d.setSize(dp(gapDp), 1)
+        l.dividerDrawable = d
+        l.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+    }
+
+    fun vbox(gapDp: Int = 0): LinearLayout {
+        val l = LinearLayout(ctx)
+        l.orientation = LinearLayout.VERTICAL
+        if (gapDp > 0) gaps(l, gapDp, true)
+        return l
+    }
+
+    fun hbox(gapDp: Int = 0): LinearLayout {
+        val l = LinearLayout(ctx)
+        l.orientation = LinearLayout.HORIZONTAL
+        l.gravity = Gravity.CENTER_VERTICAL
+        if (gapDp > 0) gaps(l, gapDp, false)
+        return l
+    }
+
+    fun card(gapDp: Int = 12): LinearLayout {
+        val c = vbox(gapDp)
+        c.background = shape(p.card, 16, p.cardBorder, if (p.dark) 0 else 1)
+        c.setPadding(dp(14), dp(14), dp(14), dp(14))
+        return c
+    }
+
+    fun icon(res: Int, sizeDp: Int = 22, tint: Int = p.muted): ImageView {
+        val v = ImageView(ctx)
+        v.setImageResource(res)
+        v.setColorFilter(tint)
+        v.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return v
+    }
+
+    fun logo(sizeDp: Int): ImageView {
+        val v = ImageView(ctx)
+        v.setImageResource(R.drawable.logo)
+        v.scaleType = ImageView.ScaleType.FIT_CENTER
+        v.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return v
+    }
+
+    fun roundClip(v: View, radiusPx: Float) {
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
             }
         }
+        v.clipToOutline = true
     }
 
-    private fun photoThumb(ctx: Context, uri: Uri): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / sample > MAX_PX * 2 || bounds.outHeight / sample > MAX_PX * 2) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-        return bitmap?.let { scaleDown(it) }
+    /** Page title (28sp bold) with a small grey line under it. */
+    fun header(title: String, subtitle: String): LinearLayout {
+        val h = vbox(4)
+        h.addView(tv(title, 28f, p.text, 2))
+        h.addView(tv(subtitle, 13f, p.muted))
+        return h
     }
 
-    private fun videoThumb(ctx: Context, uri: Uri): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(ctx, uri)
-            retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { scaleDown(it) }
-        } finally {
-            retriever.release()
+    /** A scrolling page with the design's side padding. */
+    fun page(): Pair<ScrollView, LinearLayout> {
+        val sv = ScrollView(ctx)
+        val body = vbox(16)
+        body.setPadding(dp(20), dp(28), dp(20), dp(24))
+        sv.addView(body, ViewGroup.LayoutParams(MATCH, WRAP))
+        return Pair(sv, body)
+    }
+
+    fun chip(label: String, selected: Boolean, onClick: () -> Unit): TextView {
+        val t = tv(label, 14f, if (selected) Color.WHITE else p.text, 1)
+        t.gravity = Gravity.CENTER
+        t.setPadding(dp(16), 0, dp(16), 0)
+        t.minimumHeight = dp(44)
+        t.background = if (selected) shape(p.primary, 22, p.primary, 1)
+        else shape(Color.TRANSPARENT, 22, p.chipBorder, 1)
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    fun primaryButton(label: String, onClick: () -> Unit): TextView {
+        val t = tv(label, 16f, Color.WHITE, 2)
+        t.gravity = Gravity.CENTER
+        t.background = shape(p.primary, 14)
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    fun outlineButton(label: String, color: Int = p.link, onClick: () -> Unit): TextView {
+        val t = tv(label, 14f, color, 2)
+        t.gravity = Gravity.CENTER
+        t.setPadding(dp(16), 0, dp(16), 0)
+        t.background = shape(Color.TRANSPARENT, 12, p.chipBorder, 1)
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    /** Pill with an icon and a label, like the "Save" buttons on the WhatsApp page. */
+    fun iconChip(label: String, iconRes: Int, onClick: () -> Unit): LinearLayout {
+        val box = hbox(6)
+        box.gravity = Gravity.CENTER
+        box.minimumHeight = dp(44)
+        box.background = shape(Color.TRANSPARENT, 22, p.chipBorder, 1)
+        box.addView(icon(iconRes, 18, p.link))
+        box.addView(tv(label, 14f, p.link, 2))
+        box.setOnClickListener { onClick() }
+        return box
+    }
+
+    fun segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
+        val box = hbox()
+        box.background = shape(p.segBg, 12)
+        box.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val items = ArrayList<TextView>()
+        fun paint(sel: Int) {
+            for (i in items.indices) {
+                val t = items[i]
+                t.setTextColor(if (i == sel) Color.WHITE else p.muted)
+                t.background = if (i == sel) shape(p.primary, 9) else null
+            }
         }
+        for (i in options.indices) {
+            val t = tv(options[i], 14f, p.muted, 1)
+            t.gravity = Gravity.CENTER
+            t.setOnClickListener {
+                paint(i)
+                onSelect(i)
+            }
+            box.addView(t, lp(0, dp(44), weight = 1f))
+            items.add(t)
+        }
+        paint(selected)
+        return box
     }
 
-    private fun scaleDown(bitmap: Bitmap): Bitmap {
-        val largest = maxOf(bitmap.width, bitmap.height)
-        if (largest <= MAX_PX) return bitmap
-        val factor = MAX_PX.toFloat() / largest
-        return Bitmap.createScaledBitmap(
-            bitmap,
-            (bitmap.width * factor).toInt().coerceAtLeast(1),
-            (bitmap.height * factor).toInt().coerceAtLeast(1),
-            true
-        )
+    fun thumb(heightDp: Int, radiusDp: Int = 10, iconRes: Int = R.drawable.ic_play): Thumb {
+        val frame = FrameLayout(ctx)
+        frame.background = shape(p.tile, radiusDp)
+        val img = ImageView(ctx)
+        img.scaleType = ImageView.ScaleType.CENTER_CROP
+        frame.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+        val ic = icon(iconRes, 26, p.text)
+        frame.addView(ic, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        roundClip(frame, dpf(radiusDp))
+        return Thumb(frame, img, ic)
+    }
+
+    /** Lays views out in rows of equal columns. */
+    fun grid(cells: List<View>, columns: Int = 2, hGapDp: Int = 12, vGapDp: Int = 16): LinearLayout {
+        val col = vbox(vGapDp)
+        var i = 0
+        while (i < cells.size) {
+            val row = hbox(hGapDp)
+            row.gravity = Gravity.TOP
+            for (j in 0 until columns) {
+                if (i + j < cells.size) row.addView(cells[i + j], lp(0, WRAP, weight = 1f))
+                else row.addView(View(ctx), lp(0, 1, weight = 1f))
+            }
+            col.addView(row, lp(MATCH, WRAP))
+            i += columns
+        }
+        return col
+    }
+
+    /** A row of a settings card: label on the left, something on the right. */
+    fun settingRow(label: String, right: View?): LinearLayout {
+        val r = hbox()
+        r.minimumHeight = dp(44)
+        r.addView(tv(label, 15f), lp(0, WRAP, weight = 1f))
+        if (right != null) r.addView(right, lp(WRAP, WRAP))
+        return r
     }
 }

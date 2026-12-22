@@ -5,7 +5,7 @@ import android.content.Context
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 
-/** Starts and updates yt-dlp and FFmpeg in one place (used by both the activity and the service). */
+/** Starts and updates yt-dlp and FFmpeg in one place (used by the screens and the service). */
 object Engine {
 
     private const val PREFS = "engine"

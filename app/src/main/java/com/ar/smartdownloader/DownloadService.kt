@@ -1,200 +1,194 @@
 package com.ar.smartdownloader
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Environment
 import android.os.IBinder
-import android.provider.MediaStore
-import android.webkit.MimeTypeMap
+import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
-import java.util.UUID
 
 /**
- * Foreground service that runs downloads in the background.
- * Several downloads can run at the same time; each one is a [Job].
+ * Foreground service: works through the download list one item at a time, even when the app is minimised.
+ * The notification shows the percentage and a Pause button.
  */
 class DownloadService : Service() {
 
     companion object {
-        const val EXTRA_JOB_ID = "job_id"
+        private const val ACTION_PAUSE = "com.ar.smartdownloader.PAUSE"
+        private const val PROCESS_ID = "ar_download_task"
         private const val CHANNEL_ID = "downloads"
-        private const val SUMMARY_ID = 1
-        private const val DONE_BASE_ID = 1000
+        private const val ONGOING_ID = 1
+        private const val DONE_BASE = 1000
         private const val MAX_ATTEMPTS = 3
-        private const val DONE_PREFIX = "Done!"
-        private const val PAUSED_MESSAGE = "Paused. Tap Resume to continue from where it stopped."
 
-        /** Starts a new download. Returns false if this same link and quality is already downloading. */
-        fun start(
-            context: Context,
-            url: String,
-            audio: Boolean,
-            maxHeight: Int,
-            title: String,
-            thumbnail: String?
-        ): Boolean {
-            if (Jobs.hasActive(url, audio, maxHeight)) return false
-            val job = Job(UUID.randomUUID().toString(), url, title.ifBlank { url }, thumbnail, audio, maxHeight)
-            Jobs.add(job)
-            launch(context, job)
-            return true
+        private val lock = Any()
+
+        @Volatile
+        private var workerRunning = false
+
+        @Volatile
+        var current: DownloadTask? = null
+
+        // Pause works by stopping the process on purpose; this flag tells the loop it was intended
+        @Volatile
+        private var pauseRequested = false
+
+        /** Call after adding or resuming a task. */
+        fun ensureRunning(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
         }
 
-        /** Continues a paused or failed download from where it stopped. */
-        fun resume(context: Context, job: Job) {
-            if (job.state == JobState.RUNNING) return
-            job.cancelRequested = false
-            job.state = JobState.RUNNING
-            job.message = "Resuming..."
-            Jobs.changed(true)
-            launch(context, job)
-        }
-
-        /** Stops a running download but keeps the partial file so it can be resumed. */
-        fun pause(job: Job) {
-            if (job.state != JobState.RUNNING || job.cancelRequested) return
-            job.cancelRequested = true
-            job.message = "Pausing..."
-            Jobs.changed(true)
+        /** Stops the running download but keeps the partial file so it can continue later. */
+        fun requestPause(task: DownloadTask) {
+            if (current?.id != task.id) return
+            pauseRequested = true
             try {
-                YoutubeDL.getInstance().destroyProcessById(taskId(job))
+                YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
             } catch (e: Throwable) {
-                // The process may not have started yet; the download loop checks the flag itself
+                // The process has not started yet; download() checks the flag itself
             }
         }
-
-        private fun taskId(job: Job) = "dl_${job.id}"
-
-        private fun launch(context: Context, job: Job) {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, DownloadService::class.java).putExtra(EXTRA_JOB_ID, job.id)
-            )
-        }
     }
+
+    private var lastNotifiedKey = ""
+
+    private val logo by lazy { BitmapFactory.decodeResource(resources, R.drawable.logo_small) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createChannel()
-        startForeground(SUMMARY_ID, summaryNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-
-        val job = intent?.getStringExtra(EXTRA_JOB_ID)?.let { Jobs.find(it) }
-        if (job != null && claim(job)) {
-            Jobs.submit(Runnable { runJob(job) })
+        // "Pause" button in the notification
+        if (intent?.action == ACTION_PAUSE) {
+            current?.let { requestPause(it) }
+            if (!workerRunning) stopSelf()
+            return START_NOT_STICKY
         }
-        if (job == null) maybeStop()
+
+        createChannel()
+        startForeground(
+            ONGOING_ID,
+            buildOngoing(null),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+
+        synchronized(lock) {
+            if (workerRunning) return START_NOT_STICKY
+            workerRunning = true
+        }
+        Thread { workerLoop() }.start()
         return START_NOT_STICKY
     }
 
-    /** Makes sure one job only has one running thread. */
-    private fun claim(job: Job): Boolean = synchronized(job) {
-        if (job.threadStarted) {
-            false
-        } else {
-            job.threadStarted = true
-            true
+    // ---------- The queue ----------
+
+    private fun workerLoop() {
+        while (true) {
+            val task: DownloadTask? = synchronized(lock) {
+                val next = DownloadQueue.nextQueued()
+                if (next == null) workerRunning = false
+                next
+            }
+            if (task == null) break
+            runTask(task)
         }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
-    private fun runJob(job: Job) {
-        var state = JobState.FAILED
-        var message = ""
+    private fun runTask(task: DownloadTask) {
+        current = task
+        pauseRequested = false
+        task.state = TaskState.DOWNLOADING
+        task.speed = ""
+        task.message = ""
+        DownloadQueue.changed()
+        updateNotification(task)
+
+        var finished = false
         try {
-            message = download(job)
-            state = if (message.startsWith(DONE_PREFIX)) JobState.DONE else JobState.FAILED
-            if (state == JobState.DONE) job.progress = 100
+            download(task)
+            task.state = TaskState.DONE
+            task.progress = 100
+            task.speed = ""
+            finished = true
         } catch (e: Throwable) {
-            if (job.cancelRequested) {
-                state = JobState.PAUSED
-                message = PAUSED_MESSAGE
+            if (pauseRequested) {
+                task.state = TaskState.PAUSED
+                task.speed = ""
             } else {
-                message = "Error: ${e.message}\n\nTap Resume to continue from where it stopped."
+                task.state = TaskState.FAILED
+                task.message = describe(e, task)
             }
         }
-        job.message = message
-        // Reset before the state changes, so Resume can start a new thread right away
-        job.threadStarted = false
-        job.state = state
-        Jobs.changed(true)
-        if (state != JobState.PAUSED) notifyDone(job, state)
-        maybeStop()
+        current = null
+        DownloadQueue.changed()
+
+        if (finished) notifyResult(task, true)
+        else if (task.state == TaskState.FAILED) notifyResult(task, false)
     }
 
-    private fun maybeStop() {
-        if (Jobs.activeCount() == 0) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        } else {
-            updateSummary()
-        }
+    private fun describe(e: Throwable, task: DownloadTask): String {
+        val reason = e.message ?: "Unknown error"
+        val yt = task.url.contains("youtube.com", true) || task.url.contains("youtu.be", true)
+        val hint = if (yt) {
+            "\n\nNote: YouTube has tightened its restrictions, so this may fail. Other sites (like Facebook) usually work."
+        } else ""
+        return "Error: $reason$hint"
     }
 
-    private fun report(job: Job, message: String, progress: Int) {
-        job.message = message
-        job.progress = progress
-        Jobs.changed(false)
-    }
+    // ---------- One download ----------
 
-    // ---------- Download ----------
-
-    private fun download(job: Job): String {
-        report(job, "Preparing engine...", job.progress)
-        Engine.init(application) { report(job, it, job.progress) }
-
-        if (job.cancelRequested) throw IllegalStateException("paused")
+    private fun download(task: DownloadTask) {
+        Engine.init(application)
+        if (pauseRequested) throw IllegalStateException("paused")
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
         cleanOldTempDirs(baseDir)
-
-        // Same link + type + quality always uses the same folder, so a stopped download continues where it left off
-        val key = Integer.toHexString((job.url + "|" + job.audio + "|" + job.maxHeight).hashCode())
-        val tmpDir = File(baseDir, "dl_$key")
+        val tmpDir = File(baseDir, task.tmpName())
         tmpDir.mkdirs()
 
-        val request = YoutubeDLRequest(job.url)
+        val request = YoutubeDLRequest(task.url)
         request.addOption("--no-playlist")
         request.addOption("-o", "${tmpDir.absolutePath}/%(title).80s.%(ext)s")
-        if (job.audio) {
+        if (task.audio) {
             request.addOption("-x")
             request.addOption("--audio-format", "mp3")
         } else {
             // Prefer H.264 video + M4A audio so the video plays on every phone
-            val format = if (job.maxHeight > 0) {
-                "bv*[height<=${job.maxHeight}]+ba/b[height<=${job.maxHeight}]/b"
-            } else {
-                "bv*+ba/b"
-            }
+            val h = task.maxHeight
+            val format = if (h > 0) "bv*[height<=$h]+ba/b[height<=$h]/b" else "bv*+ba/b"
             request.addOption("-f", format)
             request.addOption("-S", "vcodec:h264,res,acodec:m4a")
             request.addOption("--merge-output-format", "mp4")
         }
 
-        report(job, "Starting download...", 0)
-
         // If an error happens midway (for example YouTube's 403), retry automatically from where it stopped
         var attempt = 1
         while (true) {
             try {
-                Engine.withAutoUpdate(application, { report(job, it, job.progress) }, { !job.cancelRequested }) {
-                    YoutubeDL.getInstance().execute(request, taskId(job)) { progress, _, _ ->
+                Engine.withAutoUpdate(application, { }, { !pauseRequested }) {
+                    YoutubeDL.getInstance().execute(request, PROCESS_ID) { progress, _, line ->
                         val p = progress.toInt()
-                        if (p >= 0) report(job, "Downloading video: $p%", p)
-                        if (job.cancelRequested) {
+                        if (p >= 0) {
+                            task.progress = p
+                            val speed = Regex("""\bat\s+(\S+/s)""").find(line)?.groupValues?.get(1)
+                            if (speed != null) task.speed = speed
+                            DownloadQueue.changed()
+                            updateNotification(task)
+                        }
+                        if (pauseRequested) {
                             try {
-                                YoutubeDL.getInstance().destroyProcessById(taskId(job))
+                                YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
                             } catch (e: Throwable) {
                                 // ignore
                             }
@@ -203,107 +197,28 @@ class DownloadService : Service() {
                 }
                 break
             } catch (e: Throwable) {
-                if (job.cancelRequested || attempt >= MAX_ATTEMPTS) throw e
+                if (pauseRequested || attempt >= MAX_ATTEMPTS) throw e
                 attempt++
-                report(job, "Error. Retrying ($attempt/$MAX_ATTEMPTS)...", job.progress)
+                task.message = "Retrying ($attempt/$MAX_ATTEMPTS)..."
+                DownloadQueue.changed()
                 Thread.sleep(2000)
             }
         }
+        task.message = ""
 
         val files = tmpDir.listFiles()
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
             ?: emptyList()
-
         if (files.isEmpty()) {
             tmpDir.deleteRecursively()
-            return "Download finished but no file was created."
+            throw IllegalStateException("The download finished but no file was created.")
         }
 
-        report(job, "Saving file to your phone...", 100)
-        val saved = files.map { saveToDownloads(it) }
-        job.openUri = saved.first().first
-        job.openMime = saved.first().second
+        val saved = files.map { Storage.saveFile(this, it) }
+        task.savedUri = saved.first().first
+        task.savedMime = saved.first().second
+        task.sizeText = Formatter.formatShortFileSize(this, files.sumOf { it.length() })
         tmpDir.deleteRecursively()
-
-        return "$DONE_PREFIX Saved in Downloads/ARSmartDownloader:\n" +
-            files.joinToString("\n") { it.name }
-    }
-
-    private fun saveToDownloads(file: File): Pair<Uri, String> {
-        val ext = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: "application/octet-stream"
-
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ARSmartDownloader")
-        }
-        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Could not create the file in Downloads")
-
-        contentResolver.openOutputStream(uri)?.use { out ->
-            file.inputStream().use { input -> input.copyTo(out) }
-        }
-        return Pair(uri, mime)
-    }
-
-    // ---------- Notifications ----------
-
-    private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    /** The ongoing notification that keeps the service alive. */
-    private fun summaryNotification(): Notification {
-        val active = Jobs.activeCount()
-        val text = if (active <= 1) "Downloading video..." else "Downloading $active videos"
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("AR Smart Downloader")
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(openAppIntent(0))
-            .build()
-    }
-
-    private fun updateSummary() {
-        getSystemService(NotificationManager::class.java).notify(SUMMARY_ID, summaryNotification())
-    }
-
-    private fun notifyDone(job: Job, state: JobState) {
-        val title = if (state == JobState.DONE) "Download complete" else "Download failed"
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(job.title)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("${job.title}\n${job.message}"))
-            .setAutoCancel(true)
-            .setContentIntent(if (state == JobState.DONE) viewIntent(job) else openAppIntent(job.id.hashCode()))
-            .build()
-        getSystemService(NotificationManager::class.java)
-            .notify(DONE_BASE_ID + (job.id.hashCode() and 0xFFFF), notification)
-    }
-
-    /** Tapping a finished notification opens the file directly in a player. */
-    private fun viewIntent(job: Job): PendingIntent {
-        val uri = job.openUri ?: return openAppIntent(job.id.hashCode())
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, job.openMime ?: "*/*")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        return PendingIntent.getActivity(
-            this, job.id.hashCode(), intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-    }
-
-    private fun openAppIntent(requestCode: Int): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     /** Remove temp folders of unfinished downloads that are older than 3 days. */
@@ -316,5 +231,74 @@ class DownloadService : Service() {
                     it.lastModified() < limit
             }
             ?.forEach { it.deleteRecursively() }
+    }
+
+    // ---------- Notifications ----------
+
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun updateNotification(task: DownloadTask) {
+        val waiting = DownloadQueue.tasks().count { it.state == TaskState.QUEUED }
+        val key = "${task.id}|${task.progress}|$waiting"
+        if (key == lastNotifiedKey) return
+        lastNotifiedKey = key
+        getSystemService(NotificationManager::class.java).notify(ONGOING_ID, buildOngoing(task))
+    }
+
+    private fun openAppIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun pauseIntent(): PendingIntent {
+        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE)
+        return PendingIntent.getService(this, 2, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /** Tapping a finished download opens the video/audio directly in a player. */
+    private fun viewIntent(task: DownloadTask): PendingIntent {
+        val uri: Uri = task.savedUri ?: return openAppIntent()
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, task.savedMime ?: "*/*")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return PendingIntent.getActivity(
+            this, 100 + task.id, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun buildOngoing(task: DownloadTask?) = run {
+        val p = task?.progress ?: 0
+        val waiting = DownloadQueue.tasks().count { it.state == TaskState.QUEUED }
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(logo)
+            // Percent goes in the title so it is visible even in the small notification
+            .setContentTitle(if (p in 1..99) "Downloading: $p%" else "AR Smart Downloader")
+            .setContentText(task?.title ?: "Starting download...")
+            .setSubText(if (waiting > 0) "$waiting waiting" else null)
+            .setProgress(100, p, p <= 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent())
+            .addAction(R.drawable.ic_pause, "Pause", pauseIntent())
+            .build()
+    }
+
+    private fun notifyResult(task: DownloadTask, success: Boolean) {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(logo)
+            .setContentTitle(if (success) "Download complete" else "Download failed")
+            .setContentText(task.title)
+            .setAutoCancel(true)
+            .setContentIntent(if (success) viewIntent(task) else openAppIntent())
+        if (!success) builder.setStyle(NotificationCompat.BigTextStyle().bigText(task.message))
+        getSystemService(NotificationManager::class.java).notify(DONE_BASE + task.id, builder.build())
     }
 }

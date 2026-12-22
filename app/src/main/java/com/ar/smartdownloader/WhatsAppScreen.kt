@@ -1,0 +1,164 @@
+package com.ar.smartdownloader
+
+import android.net.Uri
+import android.view.View
+import android.widget.LinearLayout
+import androidx.documentfile.provider.DocumentFile
+
+/**
+ * Lists the statuses that WhatsApp keeps in its own folder and saves copies to Downloads/ARSmartDownloader/WhatsApp.
+ * Android only lets an app read that folder after the user picks it once.
+ */
+class WhatsAppScreen(act: MainActivity) : Screen(act) {
+
+    private class StatusFile(val uri: Uri, val name: String, val mime: String, val modified: Long)
+
+    private lateinit var results: LinearLayout
+
+    private var showVideos = false
+    private var files: List<StatusFile> = emptyList()
+    private var loading = false
+    private val saved = HashSet<String>()
+
+    override fun build(): View {
+        val (scroll, body) = ui.page()
+        body.addView(ui.header("WhatsApp Status", "Save statuses you have viewed."))
+        body.addView(ui.segmented(listOf("Images", "Videos"), 0) {
+            showVideos = it == 1
+            render()
+        })
+        results = ui.vbox(16)
+        body.addView(results)
+
+        val note = ui.card(0)
+        val row = ui.hbox(10)
+        row.gravity = android.view.Gravity.TOP
+        row.addView(ui.icon(R.drawable.ic_info, 18, p.link))
+        row.addView(
+            ui.tv("Statuses disappear after 24 hours. Save only with the sender's permission.", 13f, p.muted),
+            ui.lp(0, Ui.WRAP, weight = 1f)
+        )
+        note.addView(row)
+        body.addView(note)
+
+        render()
+        return scroll
+    }
+
+    override fun onShow() = reload()
+
+    fun reload() {
+        val tree = Prefs.whatsappTree(act)
+        if (tree == null || loading) {
+            if (isBuilt) render()
+            return
+        }
+        loading = true
+        Thread {
+            val found = ArrayList<StatusFile>()
+            try {
+                val root = DocumentFile.fromTreeUri(act, Uri.parse(tree))
+                val children = root?.listFiles()
+                if (children != null) {
+                    for (f in children) {
+                        val name = f.name ?: continue
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (ext in IMAGE_EXT || ext in VIDEO_EXT) {
+                            found.add(StatusFile(f.uri, name, Storage.mimeFor(name), f.lastModified()))
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                // The saved folder is gone or access was revoked: the page asks for it again
+            }
+            act.runOnUiThread {
+                loading = false
+                files = found.sortedByDescending { it.modified }
+                if (isBuilt) render()
+            }
+        }.start()
+    }
+
+    private fun render() {
+        results.removeAllViews()
+        val tree = Prefs.whatsappTree(act)
+
+        if (tree == null) {
+            results.addView(permissionCard("Allow access to your WhatsApp statuses", firstTime = true))
+            return
+        }
+        if (loading) {
+            results.addView(ui.tv("Loading statuses...", 14f, p.muted))
+            return
+        }
+
+        val shown = files.filter {
+            if (showVideos) it.mime.startsWith("video/") else it.mime.startsWith("image/")
+        }
+        if (shown.isEmpty()) {
+            results.addView(
+                ui.tv(
+                    if (files.isEmpty()) "No statuses found. Open WhatsApp, view some statuses, then come back."
+                    else if (showVideos) "No video statuses right now." else "No image statuses right now.",
+                    14f, p.muted
+                )
+            )
+            results.addView(permissionCard("Choose a different folder", firstTime = false))
+            return
+        }
+        results.addView(ui.grid(shown.map { cell(it) }))
+    }
+
+    private fun permissionCard(buttonText: String, firstTime: Boolean): View {
+        val card = ui.card()
+        if (firstTime) {
+            card.addView(ui.tv("Android keeps WhatsApp's statuses in a protected folder, so you need to allow access once.", 14f, p.text))
+            card.addView(
+                ui.tv(
+                    "On the next screen, tap \"Use this folder\" for the .Statuses folder in Android/media/com.whatsapp/WhatsApp/Media. " +
+                        "View the statuses in WhatsApp first so they appear here.",
+                    13f, p.muted
+                )
+            )
+        }
+        card.addView(ui.outlineButton(buttonText) { act.pickWhatsAppFolder() }, ui.lp(Ui.MATCH, ui.dp(48)))
+        return card
+    }
+
+    private fun cell(f: StatusFile): View {
+        val box = ui.vbox(8)
+        val isVideo = f.mime.startsWith("video/")
+        val th = ui.thumb(90, 10, if (isVideo) R.drawable.ic_play else R.drawable.ic_image)
+        box.addView(th.frame, ui.lp(Ui.MATCH, ui.dp(90)))
+        Thumbs.loadMedia(act, f.uri, f.mime, th.image)
+        th.frame.setOnClickListener { act.openFile(f.uri, f.mime) }
+
+        val done = saved.contains(f.uri.toString())
+        val label = if (done) "Saved" else "Save"
+        val button = ui.iconChip(label, R.drawable.ic_download) {
+            if (!saved.contains(f.uri.toString())) saveStatus(f)
+        }
+        box.addView(button, ui.lp(Ui.MATCH, Ui.WRAP))
+        return box
+    }
+
+    private fun saveStatus(f: StatusFile) {
+        Thread {
+            try {
+                Storage.copyUri(act, f.uri, f.name, f.mime, "WhatsApp")
+                saved.add(f.uri.toString())
+                act.runOnUiThread {
+                    act.toast("Saved to Downloads/ARSmartDownloader/WhatsApp")
+                    render()
+                }
+            } catch (e: Throwable) {
+                act.runOnUiThread { act.toast("Could not save this status.") }
+            }
+        }.start()
+    }
+
+    companion object {
+        private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp")
+        private val VIDEO_EXT = setOf("mp4", "3gp", "mkv", "webm", "gif")
+    }
+}
