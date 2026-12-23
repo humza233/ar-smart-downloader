@@ -5,6 +5,7 @@ import android.content.Context
 import android.text.InputType
 import android.text.TextUtils
 import android.text.format.Formatter
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -24,6 +25,8 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private lateinit var previewTitle: TextView
     private lateinit var previewMeta: TextView
     private lateinit var status: TextView
+    private lateinit var engineBanner: TextView
+    private lateinit var runningLabel: TextView
 
     private var info: MediaInfo? = null
     private var checkedUrl: String? = null
@@ -50,6 +53,13 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         titles.addView(ui.tv("Paste a link, pick a quality, download.", 13f, p.muted))
         head.addView(titles, ui.lp(0, Ui.WRAP, weight = 1f))
         body.addView(head)
+
+        // Shown while the download engine starts and updates (every time the app opens)
+        engineBanner = ui.tv("Starting the download engine...", 14f, p.link, 1)
+        engineBanner.background = ui.shape(p.segBg, 12)
+        engineBanner.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        engineBanner.visibility = if (Engine.ready) View.GONE else View.VISIBLE
+        body.addView(engineBanner)
 
         // Link card
         val card = ui.card()
@@ -94,6 +104,12 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         // Download button
         body.addView(ui.primaryButton("Download") { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
 
+        // How many downloads are running right now
+        runningLabel = ui.tv("", 14f, p.muted, 1)
+        runningLabel.gravity = Gravity.CENTER
+        body.addView(runningLabel)
+        updateRunning()
+
         // Big message ("Checking the link...") shown where the preview card will appear
         status = ui.tv("", 20f, p.text, 1)
         status.visibility = View.GONE
@@ -117,6 +133,33 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         body.addView(preview)
 
         return scroll
+    }
+
+    // ---------- Engine start-up message ----------
+
+    fun setEngineBanner(message: String) {
+        if (!isBuilt) return
+        engineBanner.text = message
+        engineBanner.visibility = View.VISIBLE
+    }
+
+    // ---------- How many downloads run ----------
+
+    override fun onShow() = updateRunning()
+
+    override fun onDownloadsChanged() = updateRunning()
+
+    private fun updateRunning() {
+        val tasks = DownloadQueue.tasks()
+        val running = tasks.count { it.state == TaskState.DOWNLOADING }
+        val waiting = tasks.count { it.state == TaskState.QUEUED }
+        runningLabel.text = if (running == 0 && waiting == 0) {
+            "No videos downloading right now"
+        } else {
+            (if (running == 1) "1 video downloading now" else "$running videos downloading now") +
+                (if (waiting > 0) " · $waiting waiting" else "")
+        }
+        runningLabel.setTextColor(if (running > 0) p.green else p.muted)
     }
 
     // ---------- Link input ----------
@@ -175,6 +218,14 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     // ---------- Checking a link ----------
 
     fun onEngineReady() {
+        if (!isBuilt) return
+        if (Engine.lastUpdateFailed) {
+            engineBanner.text = "Could not update the engine (no internet?). Using the installed version."
+            engineBanner.visibility = View.VISIBLE
+            engineBanner.postDelayed({ engineBanner.visibility = View.GONE }, 4000)
+        } else {
+            engineBanner.visibility = View.GONE
+        }
         val u = pendingUrl
         if (u != null) {
             pendingUrl = null
@@ -271,6 +322,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     // ---------- Download ----------
 
     private fun onDownload() {
+        if (!Engine.ready) {
+            act.toast("The download engine is updating. Please wait a moment.")
+            return
+        }
         val url = extractLink(input.text.toString())
         if (url.isEmpty()) {
             setStatus("Paste a link first.")

@@ -33,6 +33,7 @@ class Palette(val dark: Boolean) {
     val segBg = c(if (dark) "#2A3340" else "#E7EEF9")
     val barTrack = c(if (dark) "#2A3340" else "#DCE6F5")
     val inputBg = c(if (dark) "#0E1116" else "#F1F5F9")
+    val danger = c("#EF4444")
 
     private fun c(hex: String): Int = Color.parseColor(hex)
 }
@@ -215,13 +216,14 @@ class Ui(val ctx: Context, val p: Palette) {
     }
 
     /** Pill with an icon and a label, like the "Save" buttons on the WhatsApp page. */
-    fun iconChip(label: String, iconRes: Int, onClick: () -> Unit): LinearLayout {
+    fun iconChip(label: String, iconRes: Int, color: Int = p.link, onClick: () -> Unit): LinearLayout {
         val box = hbox(6)
         box.gravity = Gravity.CENTER
         box.minimumHeight = dp(44)
+        box.setPadding(dp(8), 0, dp(8), 0)
         box.background = shape(Color.TRANSPARENT, 22, p.chipBorder, 1)
-        box.addView(icon(iconRes, 18, p.link))
-        box.addView(tv(label, 14f, p.link, 2))
+        box.addView(icon(iconRes, 18, color))
+        box.addView(tv(label, 14f, color, 2))
         box.setOnClickListener { onClick() }
         return box
     }

@@ -90,6 +90,15 @@ object Storage {
         return result
     }
 
+    fun exists(ctx: Context, uri: Uri): Boolean {
+        return try {
+            ctx.contentResolver.query(uri, arrayOf(MediaStore.Downloads._ID), null, null, null)
+                ?.use { it.count > 0 } ?: false
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
     /** false if the file belongs to an earlier install and cannot be deleted from here. */
     fun delete(ctx: Context, uri: Uri): Boolean {
         return try {

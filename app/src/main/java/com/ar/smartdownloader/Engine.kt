@@ -10,19 +10,29 @@ object Engine {
 
     private const val PREFS = "engine"
     private const val KEY_LAST_UPDATE = "last_update"
-    private const val STALE_MS = 12L * 60 * 60 * 1000   // update up front if older than 12 hours
     private const val RECENT_MS = 10L * 60 * 1000       // do not update again within 10 minutes
 
     @Volatile
     var ready = false
 
-    /** Starts the engine and updates it first if it is stale. */
+    /** true if the update at start-up did not work (for example no internet). */
+    @Volatile
+    var lastUpdateFailed = false
+
+    /** Starts the engine and always updates it first, every time the app is opened. */
     @Synchronized
     fun init(app: Application, onStatus: (String) -> Unit = {}) {
         if (ready) return
+        onStatus("Starting the download engine...")
         YoutubeDL.getInstance().init(app)
         FFmpeg.getInstance().init(app)
-        updateIfStale(app, onStatus)
+        onStatus("Updating the download engine...")
+        try {
+            updateEngine(app)
+            lastUpdateFailed = false
+        } catch (e: Throwable) {
+            lastUpdateFailed = true   // carry on with the engine that is already installed
+        }
         ready = true
     }
 
@@ -31,18 +41,6 @@ object Engine {
         val result = YoutubeDL.getInstance().updateYoutubeDL(app)
         prefs(app).edit().putLong(KEY_LAST_UPDATE, System.currentTimeMillis()).apply()
         return result
-    }
-
-    private fun updateIfStale(app: Application, onStatus: (String) -> Unit) {
-        val last = prefs(app).getLong(KEY_LAST_UPDATE, 0L)
-        if (System.currentTimeMillis() - last > STALE_MS) {
-            onStatus("Checking for engine update...")
-            try {
-                updateEngine(app)
-            } catch (e: Throwable) {
-                // No internet? Carry on with the current engine.
-            }
-        }
     }
 
     /**
