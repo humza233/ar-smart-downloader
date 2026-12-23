@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v1.7 (new design + logo)"
+        const val APP_VERSION = "v1.8 (parallel downloads, gallery button)"
         const val TAB_HOME = 0
         const val TAB_DOWNLOADS = 1
         const val TAB_LIBRARY = 2
@@ -199,6 +199,12 @@ class MainActivity : AppCompatActivity() {
         selectTab(TAB_SETTINGS)
     }
 
+    /** Opens the Downloads page on the "Active" list (a new download is running there). */
+    fun openActiveDownloads() {
+        (screens[TAB_DOWNLOADS] as DownloadsScreen).showActive()
+        selectTab(TAB_DOWNLOADS)
+    }
+
     // ---------- Link from the Share menu ----------
 
     private fun handleShare(source: Intent?) {
@@ -279,6 +285,20 @@ class MainActivity : AppCompatActivity() {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("No app found that can open this file.")
+        }
+    }
+
+    /** Lets the user pick the Gallery (or any other player) to open a finished video. */
+    fun openInGallery(uri: Uri, mime: String) {
+        val view = Intent(Intent.ACTION_VIEW)
+        view.setDataAndType(uri, mime)
+        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(view, "Open in Gallery")
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(chooser)
         } catch (e: ActivityNotFoundException) {
             toast("No app found that can open this file.")
         }

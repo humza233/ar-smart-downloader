@@ -19,6 +19,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     private lateinit var input: EditText
     private lateinit var chipRow: LinearLayout
+    private lateinit var previewCard: LinearLayout
     private lateinit var previewThumb: Thumb
     private lateinit var previewTitle: TextView
     private lateinit var previewMeta: TextView
@@ -45,7 +46,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val head = ui.hbox(12)
         head.addView(ui.logo(46))
         val titles = ui.vbox(2)
-        titles.addView(ui.tv("AR Smart Downloader", 24f, p.text, 2))
+        titles.addView(ui.tv("AR Smart Downloader", 22f, p.text, 2))
         titles.addView(ui.tv("Paste a link, pick a quality, download.", 13f, p.muted))
         head.addView(titles, ui.lp(0, Ui.WRAP, weight = 1f))
         body.addView(head)
@@ -93,8 +94,16 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         // Download button
         body.addView(ui.primaryButton("Download") { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
 
-        // Preview card
+        // Big message ("Checking the link...") shown where the preview card will appear
+        status = ui.tv("", 20f, p.text, 1)
+        status.visibility = View.GONE
+        status.setPadding(0, ui.dp(8), 0, ui.dp(8))
+        body.addView(status)
+
+        // Preview card: stays hidden until the video details are known
         val preview = ui.card()
+        previewCard = preview
+        preview.visibility = View.GONE
         previewThumb = ui.thumb(170)
         preview.addView(previewThumb.frame, ui.lp(Ui.MATCH, ui.dp(170)))
         val texts = ui.vbox(2)
@@ -107,9 +116,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         preview.addView(texts)
         body.addView(preview)
 
-        status = ui.tv("", 13f, p.muted)
-        body.addView(status)
-
         return scroll
     }
 
@@ -117,7 +123,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     fun setLink(link: String, check: Boolean) {
         input.setText(link)
-        input.setSelection(input.text.length)
+        input.setSelection(0)
         if (check) check(link)
     }
 
@@ -142,6 +148,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun onTextChanged() {
         val now = extractLink(input.text.toString())
         if (checkedUrl != null && now != checkedUrl) resetPreview()
+        else if (checkedUrl == null) setStatus("")   // an old message no longer applies to the new text
     }
 
     private fun resetPreview() {
@@ -150,14 +157,19 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         options = defaultOptions()
         selected = pickDefault()
         renderChips()
-        previewTitle.text = "Video details appear here"
-        previewMeta.text = "Paste a link to see its title and length."
         previewThumb.image.setImageDrawable(null)
         previewThumb.icon.visibility = View.VISIBLE
+        previewCard.visibility = View.GONE
+        setStatus("")
     }
 
-    private fun setStatus(message: String) {
+    /** Shows a message in the place of the preview card; an empty text hides it. */
+    private fun setStatus(message: String, size: Float = 16f) {
         status.text = message
+        status.textSize = size
+        status.setTextColor(if (size >= 20f) p.text else p.muted)
+        status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+        if (message.isNotEmpty()) previewCard.visibility = View.GONE
     }
 
     // ---------- Checking a link ----------
@@ -178,10 +190,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
         if (!Engine.ready) {
             pendingUrl = url
-            setStatus("The engine is starting. Your link will be checked in a moment...")
+            setStatus("The engine is starting. Your link will be checked in a moment...", 20f)
             return
         }
-        setStatus("Checking the link...")
+        setStatus("Checking the link...", 20f)
         Thread {
             try {
                 val result = InfoFetcher.fetch(act.application, url)
@@ -218,6 +230,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         previewThumb.icon.visibility = if (result.thumbnail == null) View.VISIBLE else View.GONE
         updateMeta()
         setStatus("")
+        previewCard.visibility = View.VISIBLE
     }
 
     private fun updateMeta() {
@@ -268,7 +281,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val ok = act.enqueue(url, opt.audio, opt.height, known?.title ?: url, known?.thumbnail)
         if (ok) {
             act.toast("Added to Downloads")
-            act.selectTab(MainActivity.TAB_DOWNLOADS)
+            act.openActiveDownloads()
         }
     }
 }

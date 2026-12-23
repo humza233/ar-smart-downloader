@@ -1,5 +1,6 @@
 package com.ar.smartdownloader
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,46 +19,41 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 
 /**
- * Foreground service: works through the download list one item at a time, even when the app is minimised.
- * The notification shows the percentage and a Pause button.
+ * Foreground service: every download you add starts right away (several at the same time),
+ * even when the app is minimised. The notification shows the percentage and a Pause button.
  */
 class DownloadService : Service() {
 
     companion object {
-        private const val ACTION_PAUSE = "com.ar.smartdownloader.PAUSE"
-        private const val PROCESS_ID = "ar_download_task"
+        private const val ACTION_PAUSE_ALL = "com.ar.smartdownloader.PAUSE_ALL"
         private const val CHANNEL_ID = "downloads"
         private const val ONGOING_ID = 1
         private const val DONE_BASE = 1000
         private const val MAX_ATTEMPTS = 3
 
+        // Safety limit so a phone is not overloaded; extra downloads wait for a free place
+        private const val MAX_PARALLEL = 6
+
         private val lock = Any()
+        private var activeCount = 0   // only touched while holding lock
 
-        @Volatile
-        private var workerRunning = false
-
-        @Volatile
-        var current: DownloadTask? = null
-
-        // Pause works by stopping the process on purpose; this flag tells the loop it was intended
-        @Volatile
-        private var pauseRequested = false
-
-        /** Call after adding or resuming a task. */
+        /** Call after adding or resuming a download. */
         fun ensureRunning(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
         }
 
-        /** Stops the running download but keeps the partial file so it can continue later. */
+        /** Stops one running download but keeps its partial file so it can continue later. */
         fun requestPause(task: DownloadTask) {
-            if (current?.id != task.id) return
-            pauseRequested = true
+            if (task.state != TaskState.DOWNLOADING) return
+            task.pauseRequested = true
             try {
-                YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
+                YoutubeDL.getInstance().destroyProcessById(processId(task))
             } catch (e: Throwable) {
                 // The process has not started yet; download() checks the flag itself
             }
         }
+
+        private fun processId(task: DownloadTask): String = "ar_download_" + task.id
     }
 
     private var lastNotifiedKey = ""
@@ -68,61 +64,59 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // "Pause" button in the notification
-        if (intent?.action == ACTION_PAUSE) {
-            current?.let { requestPause(it) }
-            if (!workerRunning) stopSelf()
+        if (intent?.action == ACTION_PAUSE_ALL) {
+            for (t in DownloadQueue.tasks()) requestPause(t)
+            synchronized(lock) {
+                if (activeCount == 0) stopSelf()
+            }
             return START_NOT_STICKY
         }
 
         createChannel()
         startForeground(
             ONGOING_ID,
-            buildOngoing(null),
+            buildOngoing(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
-
-        synchronized(lock) {
-            if (workerRunning) return START_NOT_STICKY
-            workerRunning = true
-        }
-        Thread { workerLoop() }.start()
+        dispatch()
         return START_NOT_STICKY
     }
 
-    // ---------- The queue ----------
+    // ---------- Starting downloads ----------
 
-    private fun workerLoop() {
-        while (true) {
-            val task: DownloadTask? = synchronized(lock) {
-                val next = DownloadQueue.nextQueued()
-                if (next == null) workerRunning = false
-                next
+    /** Starts every waiting download (up to the safety limit) and stops the service when nothing is left. */
+    private fun dispatch() {
+        synchronized(lock) {
+            while (activeCount < MAX_PARALLEL) {
+                val next = DownloadQueue.nextQueued() ?: break
+                // Claim it right away so that no other call picks the same download
+                next.state = TaskState.DOWNLOADING
+                next.pauseRequested = false
+                next.speed = ""
+                next.message = ""
+                activeCount++
+                Thread { runTask(next) }.start()
             }
-            if (task == null) break
-            runTask(task)
+            if (activeCount == 0) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        DownloadQueue.changed()
+        updateNotification()
     }
 
     private fun runTask(task: DownloadTask) {
-        current = task
-        pauseRequested = false
-        task.state = TaskState.DOWNLOADING
-        task.speed = ""
-        task.message = ""
-        DownloadQueue.changed()
-        updateNotification(task)
-
-        var finished = false
+        var ok = false
         try {
             download(task)
             task.state = TaskState.DONE
             task.progress = 100
             task.speed = ""
-            finished = true
+            ok = true
         } catch (e: Throwable) {
-            if (pauseRequested) {
+            if (task.pauseRequested) {
                 task.state = TaskState.PAUSED
                 task.speed = ""
             } else {
@@ -130,11 +124,13 @@ class DownloadService : Service() {
                 task.message = describe(e, task)
             }
         }
-        current = null
+        synchronized(lock) { activeCount-- }
         DownloadQueue.changed()
 
-        if (finished) notifyResult(task, true)
+        if (ok) notifyResult(task, true)
         else if (task.state == TaskState.FAILED) notifyResult(task, false)
+
+        dispatch()
     }
 
     private fun describe(e: Throwable, task: DownloadTask): String {
@@ -150,7 +146,7 @@ class DownloadService : Service() {
 
     private fun download(task: DownloadTask) {
         Engine.init(application)
-        if (pauseRequested) throw IllegalStateException("paused")
+        if (task.pauseRequested) throw IllegalStateException("paused")
 
         val baseDir = getExternalFilesDir(null) ?: filesDir
         cleanOldTempDirs(baseDir)
@@ -172,23 +168,25 @@ class DownloadService : Service() {
             request.addOption("--merge-output-format", "mp4")
         }
 
+        val pid = processId(task)
+
         // If an error happens midway (for example YouTube's 403), retry automatically from where it stopped
         var attempt = 1
         while (true) {
             try {
-                Engine.withAutoUpdate(application, { }, { !pauseRequested }) {
-                    YoutubeDL.getInstance().execute(request, PROCESS_ID) { progress, _, line ->
+                Engine.withAutoUpdate(application, { }, { !task.pauseRequested }) {
+                    YoutubeDL.getInstance().execute(request, pid) { progress, _, line ->
                         val p = progress.toInt()
                         if (p >= 0) {
                             task.progress = p
                             val speed = Regex("""\bat\s+(\S+/s)""").find(line)?.groupValues?.get(1)
                             if (speed != null) task.speed = speed
                             DownloadQueue.changed()
-                            updateNotification(task)
+                            updateNotification()
                         }
-                        if (pauseRequested) {
+                        if (task.pauseRequested) {
                             try {
-                                YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
+                                YoutubeDL.getInstance().destroyProcessById(pid)
                             } catch (e: Throwable) {
                                 // ignore
                             }
@@ -197,7 +195,7 @@ class DownloadService : Service() {
                 }
                 break
             } catch (e: Throwable) {
-                if (pauseRequested || attempt >= MAX_ATTEMPTS) throw e
+                if (task.pauseRequested || attempt >= MAX_ATTEMPTS) throw e
                 attempt++
                 task.message = "Retrying ($attempt/$MAX_ATTEMPTS)..."
                 DownloadQueue.changed()
@@ -240,12 +238,17 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun updateNotification(task: DownloadTask) {
-        val waiting = DownloadQueue.tasks().count { it.state == TaskState.QUEUED }
-        val key = "${task.id}|${task.progress}|$waiting"
-        if (key == lastNotifiedKey) return
-        lastNotifiedKey = key
-        getSystemService(NotificationManager::class.java).notify(ONGOING_ID, buildOngoing(task))
+    private fun updateNotification() {
+        val tasks = DownloadQueue.tasks()
+        val active = tasks.filter { it.state == TaskState.DOWNLOADING }
+        val waiting = tasks.count { it.state == TaskState.QUEUED }
+        val avg = if (active.isEmpty()) 0 else active.sumOf { it.progress } / active.size
+        val key = "${active.size}|$avg|$waiting|${active.firstOrNull()?.id}"
+        synchronized(this) {
+            if (key == lastNotifiedKey) return
+            lastNotifiedKey = key
+        }
+        getSystemService(NotificationManager::class.java).notify(ONGOING_ID, buildOngoing())
     }
 
     private fun openAppIntent(): PendingIntent {
@@ -255,7 +258,7 @@ class DownloadService : Service() {
     }
 
     private fun pauseIntent(): PendingIntent {
-        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE)
+        val intent = Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE_ALL)
         return PendingIntent.getService(this, 2, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -272,21 +275,35 @@ class DownloadService : Service() {
         )
     }
 
-    private fun buildOngoing(task: DownloadTask?) = run {
-        val p = task?.progress ?: 0
-        val waiting = DownloadQueue.tasks().count { it.state == TaskState.QUEUED }
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildOngoing(): Notification {
+        val tasks = DownloadQueue.tasks()
+        val active = tasks.filter { it.state == TaskState.DOWNLOADING }
+        val waiting = tasks.count { it.state == TaskState.QUEUED }
+        val avg = if (active.isEmpty()) 0 else active.sumOf { it.progress } / active.size
+
+        // The percentage goes in the title so it is visible even in the small notification
+        val title = when {
+            active.isEmpty() -> "AR Smart Downloader"
+            active.size == 1 -> if (avg in 1..99) "Downloading: $avg%" else "AR Smart Downloader"
+            else -> "Downloading ${active.size} files: $avg%"
+        }
+        val text = when {
+            active.isEmpty() -> "Starting download..."
+            active.size == 1 -> active[0].title
+            else -> active[0].title + " +" + (active.size - 1) + " more"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(logo)
-            // Percent goes in the title so it is visible even in the small notification
-            .setContentTitle(if (p in 1..99) "Downloading: $p%" else "AR Smart Downloader")
-            .setContentText(task?.title ?: "Starting download...")
+            .setContentTitle(title)
+            .setContentText(text)
             .setSubText(if (waiting > 0) "$waiting waiting" else null)
-            .setProgress(100, p, p <= 0)
+            .setProgress(100, avg, avg <= 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent())
-            .addAction(R.drawable.ic_pause, "Pause", pauseIntent())
+            .addAction(R.drawable.ic_pause, if (active.size > 1) "Pause all" else "Pause", pauseIntent())
             .build()
     }
 

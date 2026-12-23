@@ -21,6 +21,7 @@ class DownloadTask(
     @Volatile var sizeText = ""
     @Volatile var savedUri: Uri? = null
     @Volatile var savedMime: String? = null
+    @Volatile var pauseRequested = false
 
     /** Same link + type + quality always uses the same temp folder, so a paused download can continue. */
     fun tmpName(): String = "dl_" + Integer.toHexString((url + "|" + audio + "|" + maxHeight).hashCode())

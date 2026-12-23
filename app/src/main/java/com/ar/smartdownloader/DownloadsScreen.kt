@@ -11,6 +11,7 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
     private class RowViews(val task: DownloadTask, val bar: ThinBar?, val status: TextView)
 
     private lateinit var list: LinearLayout
+    private lateinit var segment: LinearLayout
     private var showCompleted = false
     private var signature = ""
     private val rows = ArrayList<RowViews>()
@@ -18,11 +19,12 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
     override fun build(): View {
         val (scroll, body) = ui.page()
         body.addView(ui.header("Downloads", "Manage what's saving to your phone."))
-        body.addView(ui.segmented(listOf("Active", "Completed"), 0) {
+        segment = ui.segmented(listOf("Active", "Completed"), if (showCompleted) 1 else 0) {
             showCompleted = it == 1
             signature = ""
             refresh()
-        })
+        }
+        body.addView(segment)
         list = ui.vbox(12)
         body.addView(list)
         refresh()
@@ -30,6 +32,16 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
     }
 
     override fun onShow() = refresh()
+
+    /** Called when a new download was added, so the running one is visible and not the Completed list. */
+    fun showActive() {
+        showCompleted = false
+        if (isBuilt) {
+            ui.selectSegment(segment, 0)
+            signature = ""
+            refresh()
+        }
+    }
 
     override fun onDownloadsChanged() = refresh()
 
@@ -89,6 +101,15 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         col.addView(status)
         line.addView(col, ui.lp(0, Ui.WRAP, weight = 1f))
         card.addView(line)
+
+        // Finished videos get a button that opens them in the Gallery
+        val savedUri = t.savedUri
+        if (t.state == TaskState.DONE && savedUri != null) {
+            val gallery = ui.iconChip("Open in Gallery", R.drawable.ic_image) {
+                act.openInGallery(savedUri, t.savedMime ?: "*/*")
+            }
+            card.addView(gallery, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
+        }
 
         card.setOnClickListener { onTap(t) }
         card.setOnLongClickListener {

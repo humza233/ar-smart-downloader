@@ -249,7 +249,14 @@ class Ui(val ctx: Context, val p: Palette) {
             items.add(t)
         }
         paint(selected)
+        box.tag = { sel: Int -> paint(sel) }
         return box
+    }
+
+    /** Moves the highlight of a segmented control from code (see segmented()). */
+    fun selectSegment(box: View, index: Int) {
+        val f = box.tag as? ((Int) -> Unit)
+        if (f != null) f(index)
     }
 
     fun thumb(heightDp: Int, radiusDp: Int = 10, iconRes: Int = R.drawable.ic_play): Thumb {
