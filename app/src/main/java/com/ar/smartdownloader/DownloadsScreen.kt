@@ -69,6 +69,15 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
             list.addView(ui.tv(msg, 14f, p.muted))
             return
         }
+        if (showCompleted) {
+            val top = ui.hbox()
+            top.addView(ui.tv("${shown.size} completed", 13f, p.muted), ui.lp(0, Ui.WRAP, weight = 1f))
+            val clear = ui.tv("Clear list", 14f, p.link, 2)
+            clear.setPadding(ui.dp(8), ui.dp(8), 0, ui.dp(8))
+            clear.setOnClickListener { confirmClear() }
+            top.addView(clear)
+            list.addView(top)
+        }
         for (t in shown) list.addView(taskCard(t))
         updateRows()
     }
@@ -102,13 +111,24 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         line.addView(col, ui.lp(0, Ui.WRAP, weight = 1f))
         card.addView(line)
 
-        // Finished videos get a button that opens them in the Gallery
+        // Finished videos: open in the Gallery, share (WhatsApp...), delete from the phone
         val savedUri = t.savedUri
         if (t.state == TaskState.DONE && savedUri != null) {
-            val gallery = ui.iconChip("Open in Gallery", R.drawable.ic_image) {
-                act.openInGallery(savedUri, t.savedMime ?: "*/*")
-            }
-            card.addView(gallery, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
+            val mime = t.savedMime ?: "*/*"
+            val actions = ui.hbox(8)
+            actions.addView(
+                ui.iconChip("Gallery", R.drawable.ic_image) { act.openInGallery(savedUri, mime) },
+                ui.lp(0, Ui.WRAP, weight = 1f)
+            )
+            actions.addView(
+                ui.iconChip("Share", R.drawable.ic_share) { act.shareFile(savedUri, mime) },
+                ui.lp(0, Ui.WRAP, weight = 1f)
+            )
+            actions.addView(
+                ui.iconChip("Delete", R.drawable.ic_trash, p.danger) { confirmDeleteFile(t) },
+                ui.lp(0, Ui.WRAP, weight = 1f)
+            )
+            card.addView(actions, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
         }
 
         card.setOnClickListener { onTap(t) }
@@ -158,6 +178,33 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    private fun confirmClear() {
+        AlertDialog.Builder(act)
+            .setTitle("Clear the completed list?")
+            .setMessage("The videos stay on your phone. Only this list is cleared.")
+            .setPositiveButton("Clear list") { _, _ -> DownloadQueue.clearCompleted(act) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmDeleteFile(t: DownloadTask) {
+        AlertDialog.Builder(act)
+            .setTitle("Delete this video from your phone?")
+            .setMessage(t.title)
+            .setPositiveButton("Delete") { _, _ ->
+                val uri = t.savedUri
+                val gone = uri == null || Storage.delete(act, uri) || !Storage.exists(act, uri)
+                if (gone) {
+                    DownloadQueue.remove(act, t)
+                    act.toast("Deleted from your phone.")
+                } else {
+                    act.toast("Could not delete it. Delete it from the Files app.")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun onLongPress(t: DownloadTask) {
         if (t.state == TaskState.DOWNLOADING) {
             act.toast("Pause it first, then you can remove it.")
@@ -165,7 +212,10 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         }
         AlertDialog.Builder(act)
             .setTitle("Remove from the list?")
-            .setMessage(t.title)
+            .setMessage(
+                if (t.state == TaskState.DONE) t.title
+                else t.title + "\n\nThe unfinished download will be deleted too."
+            )
             .setPositiveButton("Remove") { _, _ -> DownloadQueue.remove(act, t) }
             .setNegativeButton("Cancel", null)
             .show()

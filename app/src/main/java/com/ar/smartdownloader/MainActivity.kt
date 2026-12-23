@@ -28,7 +28,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "v1.8 (parallel downloads, gallery button)"
+        const val APP_VERSION = "1.10"
+        const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         const val TAB_HOME = 0
         const val TAB_DOWNLOADS = 1
         const val TAB_LIBRARY = 2
@@ -77,6 +78,8 @@ class MainActivity : AppCompatActivity() {
         controller.isAppearanceLightStatusBars = !night
         controller.isAppearanceLightNavigationBars = !night
 
+        DownloadQueue.restore(this)
+
         screens = listOf(
             HomeScreen(this),
             DownloadsScreen(this),
@@ -110,6 +113,7 @@ class MainActivity : AppCompatActivity() {
         startEngine()
         selectTab(TAB_HOME)
         handleShare(intent)
+        handleOpenDownloads(intent)
     }
 
     // The app is already open and a link arrives through Share
@@ -117,6 +121,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShare(intent)
+        handleOpenDownloads(intent)
     }
 
     override fun onStart() {
@@ -220,12 +225,24 @@ class MainActivity : AppCompatActivity() {
         setIntent(Intent())
     }
 
+    /** The download notification was tapped: show the Active downloads page. */
+    private fun handleOpenDownloads(source: Intent?) {
+        val i = source ?: return
+        if (i.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) {
+            i.removeExtra(EXTRA_OPEN_DOWNLOADS)
+            openActiveDownloads()
+        }
+    }
+
     // ---------- Engine ----------
 
     private fun startEngine() {
         Thread {
             try {
-                Engine.init(application)
+                // Every time the app opens the engine updates first; the Home page shows a message meanwhile
+                Engine.init(application) { msg ->
+                    runOnUiThread { (screens[TAB_HOME] as HomeScreen).setEngineBanner(msg) }
+                }
                 runOnUiThread { (screens[TAB_HOME] as HomeScreen).onEngineReady() }
             } catch (e: Throwable) {
                 runOnUiThread { toast("Engine failed to start: ${e.message}") }
@@ -261,7 +278,7 @@ class MainActivity : AppCompatActivity() {
             toast("\"Download on Wi-Fi only\" is on. Connect to Wi-Fi or turn it off in Settings.")
             return false
         }
-        val task = DownloadQueue.add(url, audio, maxHeight, title, thumb)
+        val task = DownloadQueue.add(this, url, audio, maxHeight, title, thumb)
         if (task == null) {
             toast("This download is already in your list.")
             return false
@@ -301,6 +318,21 @@ class MainActivity : AppCompatActivity() {
             startActivity(chooser)
         } catch (e: ActivityNotFoundException) {
             toast("No app found that can open this file.")
+        }
+    }
+
+    /** Opens the share sheet (WhatsApp and others) for a finished download. */
+    fun shareFile(uri: Uri, mime: String) {
+        val send = Intent(Intent.ACTION_SEND)
+        send.type = mime
+        send.putExtra(Intent.EXTRA_STREAM, uri)
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(send, "Share")
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(chooser)
+        } catch (e: ActivityNotFoundException) {
+            toast("No app found to share with.")
         }
     }
 

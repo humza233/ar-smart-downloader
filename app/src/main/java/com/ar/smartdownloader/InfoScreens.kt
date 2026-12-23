@@ -46,6 +46,19 @@ object InfoScreens {
         val about = ui.tv("Save videos you have the right to download and watch them offline.", 14f, p.muted)
         about.gravity = Gravity.CENTER
         card.addView(about)
+
+        val credits = ui.vbox(2)
+        credits.setPadding(0, ui.dp(12), 0, 0)
+        for (line in listOf(
+            "Developed by AR Soft Lab",
+            "Made by ASIF RAZA",
+            "© 2026 AR Soft Lab. All rights reserved."
+        )) {
+            val t = ui.tv(line, 13f, p.text, 1)
+            t.gravity = Gravity.CENTER
+            credits.addView(t, ui.lp(Ui.MATCH, Ui.WRAP))
+        }
+        card.addView(credits, ui.lp(Ui.MATCH, Ui.WRAP))
         body.addView(card)
 
         val links = ui.card(4)

@@ -92,6 +92,7 @@ class DownloadService : Service() {
                 // Claim it right away so that no other call picks the same download
                 next.state = TaskState.DOWNLOADING
                 next.pauseRequested = false
+                next.persistedProgress = next.progress
                 next.speed = ""
                 next.message = ""
                 activeCount++
@@ -125,6 +126,7 @@ class DownloadService : Service() {
             }
         }
         synchronized(lock) { activeCount-- }
+        DownloadQueue.persist(this)
         DownloadQueue.changed()
 
         if (ok) notifyResult(task, true)
@@ -145,6 +147,7 @@ class DownloadService : Service() {
     // ---------- One download ----------
 
     private fun download(task: DownloadTask) {
+        DownloadQueue.restore(this)
         Engine.init(application)
         if (task.pauseRequested) throw IllegalStateException("paused")
 
@@ -183,6 +186,10 @@ class DownloadService : Service() {
                             if (speed != null) task.speed = speed
                             DownloadQueue.changed()
                             updateNotification()
+                            if (p >= task.persistedProgress + 5) {
+                                task.persistedProgress = p
+                                DownloadQueue.persist(this)
+                            }
                         }
                         if (task.pauseRequested) {
                             try {
@@ -222,9 +229,11 @@ class DownloadService : Service() {
     /** Remove temp folders of unfinished downloads that are older than 3 days. */
     private fun cleanOldTempDirs(base: File) {
         val limit = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
+        val inUse = DownloadQueue.tasks().map { it.tmpName() }.toSet()
         base.listFiles()
             ?.filter {
                 it.isDirectory &&
+                    it.name !in inUse &&
                     (it.name.startsWith("dl_") || it.name.startsWith("tmp_")) &&
                     it.lastModified() < limit
             }
@@ -254,6 +263,7 @@ class DownloadService : Service() {
     private fun openAppIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true)
         return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
