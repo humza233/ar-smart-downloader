@@ -19,7 +19,7 @@ class LibraryScreen(act: MainActivity) : Screen(act) {
 
     override fun build(): View {
         val (scroll, body) = ui.page()
-        body.addView(ui.header("Library", "Everything you've saved."))
+        body.addView(ui.header(tr("Library"), tr("Everything you've saved.")))
 
         val field = ui.hbox(8)
         field.background = ui.shape(p.card, 12, p.cardBorder, if (p.dark) 0 else 1)
@@ -27,7 +27,7 @@ class LibraryScreen(act: MainActivity) : Screen(act) {
         field.addView(ui.icon(R.drawable.ic_search, 20, p.muted))
         search = EditText(act)
         search.background = null
-        search.hint = "Search downloads"
+        search.hint = tr("Search downloads")
         search.setHintTextColor(p.muted)
         search.setTextColor(p.text)
         search.textSize = 15f
@@ -52,7 +52,7 @@ class LibraryScreen(act: MainActivity) : Screen(act) {
 
     private fun renderChips() {
         chipRow.removeAllViews()
-        val names = listOf("All", "Video", "Audio")
+        val names = listOf(tr("All"), tr("Video"), tr("Audio"))
         for (i in names.indices) {
             chipRow.addView(ui.chip(names[i], i == filter) {
                 filter = i
@@ -115,7 +115,7 @@ class LibraryScreen(act: MainActivity) : Screen(act) {
         AlertDialog.Builder(act)
             .setTitle("Delete this file?")
             .setMessage(item.name)
-            .setPositiveButton("Delete") { _, _ ->
+            .setPositiveButton(tr("Delete")) { _, _ ->
                 if (Storage.delete(act, item.uri)) {
                     act.toast("File deleted.")
                 } else {
@@ -124,7 +124,7 @@ class LibraryScreen(act: MainActivity) : Screen(act) {
                 items = Storage.list(act)
                 render()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(tr("Cancel"), null)
             .show()
     }
 }

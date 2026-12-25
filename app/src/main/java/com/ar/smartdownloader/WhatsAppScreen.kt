@@ -22,8 +22,14 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
 
     override fun build(): View {
         val (scroll, body) = ui.page()
-        body.addView(ui.header("WhatsApp Status", "Save statuses you have viewed."))
-        body.addView(ui.segmented(listOf("Images", "Videos"), 0) {
+        body.addView(ui.header(tr("WhatsApp Status"), tr("Save statuses you have viewed.")))
+        body.addView(ui.segmented(listOf("WhatsApp", "Business"), if (Prefs.waBusiness) 1 else 0) {
+            Prefs.waBusiness = it == 1
+            files = emptyList()
+            render()
+            reload()
+        })
+        body.addView(ui.segmented(listOf(tr("Images"), tr("Videos")), 0) {
             showVideos = it == 1
             render()
         })
@@ -73,6 +79,10 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
             }
             act.runOnUiThread {
                 loading = false
+                if (tree != Prefs.whatsappTree(act)) {
+                    reload()
+                    return@runOnUiThread
+                }
                 files = found.sortedByDescending { it.modified }
                 if (isBuilt) render()
             }
@@ -84,11 +94,11 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
         val tree = Prefs.whatsappTree(act)
 
         if (tree == null) {
-            results.addView(permissionCard("Allow access to your WhatsApp statuses", firstTime = true))
+            results.addView(permissionCard(tr("Allow access to your WhatsApp statuses"), firstTime = true))
             return
         }
         if (loading) {
-            results.addView(ui.tv("Loading statuses...", 14f, p.muted))
+            results.addView(ui.tv(tr("Loading statuses..."), 14f, p.muted))
             return
         }
 
@@ -103,9 +113,10 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
                     14f, p.muted
                 )
             )
-            results.addView(permissionCard("Choose a different folder", firstTime = false))
+            results.addView(permissionCard(tr("Choose a different folder"), firstTime = false))
             return
         }
+        results.addView(ui.outlineButton(tr("Save All")) { saveAll(shown) }, ui.lp(Ui.MATCH, ui.dp(48)))
         results.addView(ui.grid(shown.map { cell(it) }))
     }
 
@@ -115,7 +126,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
             card.addView(ui.tv("Android keeps WhatsApp's statuses in a protected folder, so you need to allow access once.", 14f, p.text))
             card.addView(
                 ui.tv(
-                    "On the next screen, tap \"Use this folder\" for the .Statuses folder in Android/media/com.whatsapp/WhatsApp/Media. " +
+                    "On the next screen, tap \"Use this folder\" for the .Statuses folder. " +
                         "View the statuses in WhatsApp first so they appear here.",
                     13f, p.muted
                 )
@@ -134,12 +145,33 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
         th.frame.setOnClickListener { act.openFile(f.uri, f.mime) }
 
         val done = saved.contains(f.uri.toString())
-        val label = if (done) "Saved" else "Save"
+        val label = if (done) tr("Saved") else tr("Save")
         val button = ui.iconChip(label, R.drawable.ic_download) {
             if (!saved.contains(f.uri.toString())) saveStatus(f)
         }
         box.addView(button, ui.lp(Ui.MATCH, Ui.WRAP))
         return box
+    }
+
+    private fun saveAll(list: List<StatusFile>) {
+        val todo = list.filter { saved.add(it.uri.toString()) }
+        if (todo.isEmpty()) return act.toast("Already saved.")
+        act.toast("Saving...")
+        Thread {
+            var ok = 0
+            for (f in todo) {
+                try {
+                    Storage.copyUri(act, f.uri, f.name, f.mime, "WhatsApp")
+                    ok++
+                } catch (e: Throwable) {
+                    saved.remove(f.uri.toString())
+                }
+            }
+            act.runOnUiThread {
+                act.toast("Saved $ok of ${todo.size}")
+                render()
+            }
+        }.start()
     }
 
     private fun saveStatus(f: StatusFile) {

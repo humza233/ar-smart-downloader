@@ -18,8 +18,8 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
 
     override fun build(): View {
         val (scroll, body) = ui.page()
-        body.addView(ui.header("Downloads", "Manage what's saving to your phone."))
-        segment = ui.segmented(listOf("Active", "Completed"), if (showCompleted) 1 else 0) {
+        body.addView(ui.header(tr("Downloads"), tr("Manage what's saving to your phone.")))
+        segment = ui.segmented(listOf(tr("Active"), tr("Completed")), if (showCompleted) 1 else 0) {
             showCompleted = it == 1
             signature = ""
             refresh()
@@ -49,7 +49,7 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         val all = DownloadQueue.tasks()
         val shown = if (showCompleted) {
             all.filter { it.state == TaskState.DONE }
-    .sortedByDescending { it.savedUri?.lastPathSegment?.toLongOrNull() ?: 0L }
+                .sortedByDescending { it.savedUri?.lastPathSegment?.toLongOrNull() ?: 0L }
         } else {
             all.filter { it.state != TaskState.DONE }
         }
@@ -66,14 +66,14 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         list.removeAllViews()
         rows.clear()
         if (shown.isEmpty()) {
-            val msg = if (showCompleted) "No completed downloads yet." else "Nothing is downloading right now."
+            val msg = if (showCompleted) tr("No completed downloads yet.") else tr("Nothing is downloading right now.")
             list.addView(ui.tv(msg, 14f, p.muted))
             return
         }
         if (showCompleted) {
             val top = ui.hbox()
-            top.addView(ui.tv("${shown.size} completed", 13f, p.muted), ui.lp(0, Ui.WRAP, weight = 1f))
-            val clear = ui.tv("Clear list", 14f, p.link, 2)
+            top.addView(ui.tv(tr("Completed") + ": ${shown.size}", 13f, p.muted), ui.lp(0, Ui.WRAP, weight = 1f))
+            val clear = ui.tv(tr("Clear list"), 14f, p.link, 2)
             clear.setPadding(ui.dp(8), ui.dp(8), 0, ui.dp(8))
             clear.setOnClickListener { confirmClear() }
             top.addView(clear)
@@ -118,18 +118,25 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
             val mime = t.savedMime ?: "*/*"
             val actions = ui.hbox(8)
             actions.addView(
-                ui.iconChip("Gallery", R.drawable.ic_image) { act.openInGallery(savedUri, mime) },
+                ui.iconChip(tr("Gallery"), R.drawable.ic_image) { act.openInGallery(savedUri, mime) },
                 ui.lp(0, Ui.WRAP, weight = 1f)
             )
             actions.addView(
-                ui.iconChip("Share", R.drawable.ic_share) { act.shareFile(savedUri, mime) },
+                ui.iconChip(tr("Share"), R.drawable.ic_share) { act.shareFile(savedUri, mime) },
                 ui.lp(0, Ui.WRAP, weight = 1f)
             )
             actions.addView(
-                ui.iconChip("Delete", R.drawable.ic_trash, p.danger) { confirmDeleteFile(t) },
+                ui.iconChip(tr("Delete"), R.drawable.ic_trash, p.danger) { confirmDeleteFile(t) },
                 ui.lp(0, Ui.WRAP, weight = 1f)
             )
             card.addView(actions, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
+        }
+
+        if (t.state != TaskState.DONE) {
+            card.addView(ui.iconChip(tr("Cancel"), R.drawable.ic_trash, p.danger) {
+                DownloadService.requestPause(t)
+                DownloadQueue.remove(act, t)
+            }, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
         }
 
         card.setOnClickListener { onTap(t) }
@@ -150,16 +157,16 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
 
     private fun statusLine(t: DownloadTask): String = when (t.state) {
         TaskState.DOWNLOADING -> {
-            val sb = StringBuilder("Downloading")
+            val sb = StringBuilder(tr("Downloading"))
             if (t.progress > 0) sb.append(" · ").append(t.progress).append("%")
             if (t.speed.isNotEmpty()) sb.append(" · ").append(t.speed)
             if (t.message.isNotEmpty()) sb.append("\n").append(t.message)
             sb.toString()
         }
-        TaskState.PAUSED -> "Paused · Tap to resume"
-        TaskState.QUEUED -> "Waiting in queue"
-        TaskState.FAILED -> "Failed · Tap to retry\n" + firstLine(t.message)
-        TaskState.DONE -> if (t.sizeText.isNotEmpty()) "Completed · " + t.sizeText else "Completed"
+        TaskState.PAUSED -> tr("Paused · Tap to resume")
+        TaskState.QUEUED -> tr("Waiting in queue")
+        TaskState.FAILED -> tr("Failed · Tap to retry\n") + firstLine(t.message)
+        TaskState.DONE -> if (t.sizeText.isNotEmpty()) tr("Completed") + " · " + t.sizeText else tr("Completed")
     }
 
     private fun firstLine(s: String): String {
@@ -183,8 +190,8 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         AlertDialog.Builder(act)
             .setTitle("Clear the completed list?")
             .setMessage("The videos stay on your phone. Only this list is cleared.")
-            .setPositiveButton("Clear list") { _, _ -> DownloadQueue.clearCompleted(act) }
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(tr("Clear list")) { _, _ -> DownloadQueue.clearCompleted(act) }
+            .setNegativeButton(tr("Cancel"), null)
             .show()
     }
 
@@ -192,7 +199,7 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         AlertDialog.Builder(act)
             .setTitle("Delete this video from your phone?")
             .setMessage(t.title)
-            .setPositiveButton("Delete") { _, _ ->
+            .setPositiveButton(tr("Delete")) { _, _ ->
                 val uri = t.savedUri
                 val gone = uri == null || Storage.delete(act, uri) || !Storage.exists(act, uri)
                 if (gone) {
@@ -202,7 +209,7 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
                     act.toast("Could not delete it. Delete it from the Files app.")
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(tr("Cancel"), null)
             .show()
     }
 
@@ -217,8 +224,8 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
                 if (t.state == TaskState.DONE) t.title
                 else t.title + "\n\nThe unfinished download will be deleted too."
             )
-            .setPositiveButton("Remove") { _, _ -> DownloadQueue.remove(act, t) }
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(tr("Remove")) { _, _ -> DownloadQueue.remove(act, t) }
+            .setNegativeButton(tr("Cancel"), null)
             .show()
     }
 }

@@ -14,7 +14,7 @@ object InfoScreens {
         val row = ui.hbox(4)
         row.minimumHeight = ui.dp(44)
         row.addView(ui.icon(R.drawable.ic_chevron_left, 20, p.link))
-        row.addView(ui.tv("Settings", 15f, p.link, 2))
+        row.addView(ui.tv(tr("Settings"), 15f, p.link, 2))
         row.setOnClickListener { act.closeSub() }
         return row
     }
@@ -30,7 +30,7 @@ object InfoScreens {
         val p = act.palette
         val (scroll, body) = ui.page()
         body.addView(backRow(act), ui.lp(Ui.WRAP, Ui.WRAP))
-        body.addView(ui.header("About", "AR Smart Downloader"))
+        body.addView(ui.header(tr("About"), "AR Smart Downloader"))
 
         val card = ui.card(8)
         card.gravity = Gravity.CENTER_HORIZONTAL

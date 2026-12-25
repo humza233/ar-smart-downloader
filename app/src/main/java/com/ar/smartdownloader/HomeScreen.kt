@@ -1,6 +1,10 @@
 package com.ar.smartdownloader
 
 import android.content.ClipboardManager
+import androidx.appcompat.app.AlertDialog
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 import android.content.Context
 import android.text.InputType
 import android.text.TextUtils
@@ -35,7 +39,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private var selected = 0
 
     private fun defaultOptions(): List<Option> = listOf(
-        Option("Best", 0, false),
+        Option(tr("Best"), 0, false),
         Option("1080p", 1080, false),
         Option("720p", 720, false),
         Option("480p", 480, false),
@@ -50,12 +54,12 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         head.addView(ui.logo(46))
         val titles = ui.vbox(2)
         titles.addView(ui.tv("AR Smart Downloader", 22f, p.text, 2))
-        titles.addView(ui.tv("Paste a link, pick a quality, download.", 13f, p.muted))
+        titles.addView(ui.tv(tr("Paste a link, pick a quality, download."), 13f, p.muted))
         head.addView(titles, ui.lp(0, Ui.WRAP, weight = 1f))
         body.addView(head)
 
         // Shown while the download engine starts and updates (every time the app opens)
-        engineBanner = ui.tv("Starting the download engine...", 14f, p.link, 1)
+        engineBanner = ui.tv(tr("Starting the download engine..."), 14f, p.link, 1)
         engineBanner.background = ui.shape(p.segBg, 12)
         engineBanner.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         engineBanner.visibility = if (Engine.ready) View.GONE else View.VISIBLE
@@ -63,7 +67,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
         // Link card
         val card = ui.card()
-        card.addView(ui.tv("Video link", 13f, p.muted))
+        card.addView(ui.tv(tr("Video link"), 13f, p.muted))
         val inputRow = ui.hbox(8)
         val field = ui.hbox(8)
         field.background = ui.shape(p.inputBg, 12)
@@ -71,7 +75,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         field.addView(ui.icon(R.drawable.ic_link, 20, p.muted))
         input = EditText(act)
         input.background = null
-        input.hint = "Paste video URL"
+        input.hint = tr("Paste video URL")
         input.setHintTextColor(p.muted)
         input.setTextColor(p.text)
         input.textSize = 15f
@@ -89,7 +93,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
         field.addView(input, ui.lp(0, Ui.WRAP, weight = 1f))
         inputRow.addView(field, ui.lp(0, ui.dp(48), weight = 1f))
-        inputRow.addView(ui.outlineButton("Paste") { onPaste() }, ui.lp(Ui.WRAP, ui.dp(48)))
+        inputRow.addView(ui.outlineButton(tr("Paste")) { onPaste() }, ui.lp(Ui.WRAP, ui.dp(48)))
         card.addView(inputRow)
         body.addView(card)
 
@@ -102,7 +106,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         renderChips()
 
         // Download button
-        body.addView(ui.primaryButton("Download") { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
+        body.addView(ui.primaryButton(tr("Download")) { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
 
         // How many downloads are running right now
         runningLabel = ui.tv("", 14f, p.muted, 1)
@@ -110,7 +114,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         body.addView(runningLabel)
         updateRunning()
 
-        // Big message ("Checking the link...") shown where the preview card will appear
+        // Big message (tr("Checking the link...")) shown where the preview card will appear
         status = ui.tv("", 20f, p.text, 1)
         status.visibility = View.GONE
         status.setPadding(0, ui.dp(8), 0, ui.dp(8))
@@ -154,11 +158,12 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val running = tasks.count { it.state == TaskState.DOWNLOADING }
         val waiting = tasks.count { it.state == TaskState.QUEUED }
         runningLabel.text = if (running == 0 && waiting == 0) {
-            "No videos downloading right now"
+            tr("No videos downloading right now")
         } else {
             (if (running == 1) "1 video downloading now" else "$running videos downloading now") +
                 (if (waiting > 0) " · $waiting waiting" else "")
         }
+        if (Lang.urdu && running + waiting > 0) runningLabel.text = "ڈاؤن لوڈ جاری: $running · قطار میں: $waiting"
         runningLabel.setTextColor(if (running > 0) p.green else p.muted)
     }
 
@@ -171,9 +176,14 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun extractLink(raw: String): String =
-    Regex("""https?://\S+""").find(raw)?.value
-        ?: raw.trim().takeUnless { it.startsWith("-") }
-        ?: ""
+        Regex("""https?://\S+""").find(raw)?.value
+            ?: raw.trim().takeUnless { it.startsWith("-") }
+            ?: ""
+
+    private fun extractLinks(raw: String): List<String> =
+        Regex("""https?://\S+""").findAll(raw).map { it.value }.distinct().toList()
+
+    private fun isPlaylist(url: String) = url.contains("list=") || url.contains("/playlist")
 
     private fun onPaste() {
         val clipboard = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -184,10 +194,17 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             ?.toString()
             ?.trim()
         if (text.isNullOrEmpty()) {
-            setStatus("The clipboard is empty. Copy a link first.")
+            setStatus(tr("The clipboard is empty. Copy a link first."))
             return
         }
-        setLink(extractLink(text), true)
+        val links = extractLinks(text)
+        if (links.size > 1) {
+            input.setText(links.joinToString(" "))
+            resetPreview()
+            setStatus(if (Lang.urdu) "${links.size} لنک تیار ہیں۔ ڈاؤن لوڈ دبائیں۔" else "${links.size} links ready. Tap Download.", 20f)
+        } else {
+            setLink(extractLink(text), true)
+        }
     }
 
     private fun onTextChanged() {
@@ -238,7 +255,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun check(urlOverride: String?) {
         val url = extractLink(urlOverride ?: input.text.toString())
         if (url.isEmpty()) {
-            setStatus("Paste a link first.")
+            setStatus(tr("Paste a link first."))
+            return
+        }
+        if (extractLinks(input.text.toString()).size > 1 || url.contains("/playlist")) {
+            setStatus(tr("Tap Download to continue."), 20f)
             return
         }
         if (!Engine.ready) {
@@ -246,17 +267,17 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             setStatus("The engine is starting. Your link will be checked in a moment...", 20f)
             return
         }
-        setStatus("Checking the link...", 20f)
+        setStatus(tr("Checking the link..."), 20f)
         Thread {
             try {
                 val result = InfoFetcher.fetch(act.application, url)
                 act.runOnUiThread { showInfo(url, result) }
             } catch (e: Throwable) {
                 val yt = url.contains("youtube.com", true) || url.contains("youtu.be", true)
-act.runOnUiThread {
-    if (yt) setStatus("Click on Download button", 20f)
-    else setStatus("Could not read this link. " + shorten(e.message))
-}
+                act.runOnUiThread {
+                    if (yt) setStatus(tr("Click on Download button"), 20f)
+                    else setStatus(tr("Could not read this link. ") + shorten(e.message))
+                }
             }
         }.start()
     }
@@ -275,7 +296,7 @@ act.runOnUiThread {
         checkedUrl = url
 
         val list = ArrayList<Option>()
-        list.add(Option("Best", 0, false))
+        list.add(Option(tr("Best"), 0, false))
         for (h in result.heights) list.add(Option("${h}p", h, false))
         list.add(Option("MP3", 0, true))
         options = list
@@ -334,14 +355,64 @@ act.runOnUiThread {
         }
         val url = extractLink(input.text.toString())
         if (url.isEmpty()) {
-            setStatus("Paste a link first.")
+            setStatus(tr("Paste a link first."))
             return
         }
         val opt = options[selected]
+        val links = extractLinks(input.text.toString())
+        if (links.size > 1) {
+            var added = 0
+            for (l in links) if (act.enqueue(l, opt.audio, opt.height, l, null)) added++
+            if (added > 0) act.openActiveDownloads()
+            return
+        }
+        if (isPlaylist(url)) {
+            val dialog = AlertDialog.Builder(act)
+                .setTitle(tr("Playlist link"))
+                .setPositiveButton(tr("Whole playlist (max 50)")) { _, _ -> downloadPlaylist(url, opt) }
+            if (!url.contains("/playlist")) dialog.setNegativeButton(tr("Only this video")) { _, _ -> downloadOne(url, opt) }
+            dialog.show()
+            return
+        }
+        downloadOne(url, opt)
+    }
+
+    private fun downloadPlaylist(url: String, opt: Option) {
+        setStatus(tr("Reading the playlist..."), 20f)
+        Thread {
+            try {
+                val request = YoutubeDLRequest(url)
+                request.addOption("--flat-playlist")
+                request.addOption("--yes-playlist")
+                request.addOption("--playlist-end", "50")
+                request.addOption("--dump-single-json")
+                val entries = JSONObject(YoutubeDL.getInstance().execute(request).out).getJSONArray("entries")
+                act.runOnUiThread {
+                    setStatus("")
+                    try {
+                        var added = 0
+                        for (i in 0 until entries.length()) {
+                            val o = entries.getJSONObject(i)
+                            val link = o.optString("url")
+                            if (link.startsWith("http") &&
+                                act.enqueue(link, opt.audio, opt.height, o.optString("title", link), null)) added++
+                        }
+                        if (added > 0) act.openActiveDownloads() else setStatus("No new videos found.")
+                    } catch (e: Throwable) {
+                        setStatus("Keep the app open and try again.")
+                    }
+                }
+            } catch (e: Throwable) {
+                act.runOnUiThread { setStatus(tr("Could not read this playlist.")) }
+            }
+        }.start()
+    }
+
+    private fun downloadOne(url: String, opt: Option) {
         val known = if (checkedUrl == url) info else null
         val ok = act.enqueue(url, opt.audio, opt.height, known?.title ?: url, known?.thumbnail)
         if (ok) {
-            act.toast("Added to Downloads")
+            act.toast(tr("Added to Downloads"))
             act.openActiveDownloads()
         }
     }

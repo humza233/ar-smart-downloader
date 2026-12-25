@@ -215,7 +215,7 @@ class Ui(val ctx: Context, val p: Palette) {
         return t
     }
 
-    /** Pill with an icon and a label, like the "Save" buttons on the WhatsApp page. */
+    /** Pill with an icon and a label, like the tr("Save") buttons on the WhatsApp page. */
     fun iconChip(label: String, iconRes: Int, color: Int = p.link, onClick: () -> Unit): LinearLayout {
         val box = hbox(6)
         box.gravity = Gravity.CENTER

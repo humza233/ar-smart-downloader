@@ -23,10 +23,10 @@ object Engine {
     @Synchronized
     fun init(app: Application, onStatus: (String) -> Unit = {}) {
         if (ready) return
-        onStatus("Starting the download engine...")
+        onStatus(tr("Starting the download engine..."))
         YoutubeDL.getInstance().init(app)
         FFmpeg.getInstance().init(app)
-        onStatus("Updating the download engine...")
+        onStatus(tr("Updating the download engine..."))
         try {
             updateEngine(app)
             lastUpdateFailed = false

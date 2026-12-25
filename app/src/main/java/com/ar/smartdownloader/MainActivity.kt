@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "1.12"
+        const val APP_VERSION = "1.21"
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         const val TAB_HOME = 0
         const val TAB_DOWNLOADS = 1
@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
 
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+        Lang.load(this)
         palette = Palette(night)
         ui = Ui(this, palette)
 
@@ -152,7 +153,7 @@ class MainActivity : AppCompatActivity() {
         val row = ui.hbox()
         row.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(8))
 
-        val names = listOf("Home", "Downloads", "Library", "WhatsApp\nStatus", "Settings")
+        val names = listOf(tr("Home"), tr("Downloads"), tr("Library"), tr("WhatsApp\nStatus"), tr("Settings"))
         val icons = listOf(
             R.drawable.ic_home, R.drawable.ic_download, R.drawable.ic_library,
             R.drawable.ic_whatsapp, R.drawable.ic_settings
@@ -204,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         selectTab(TAB_SETTINGS)
     }
 
-    /** Opens the Downloads page on the "Active" list (a new download is running there). */
+    /** Opens the Downloads page on the tr("Active") list (a new download is running there). */
     fun openActiveDownloads() {
         (screens[TAB_DOWNLOADS] as DownloadsScreen).showActive()
         selectTab(TAB_DOWNLOADS)
@@ -297,6 +298,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun openFile(uri: Uri, mime: String) {
+        if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+            startActivity(Intent(this, PlayerActivity::class.java).setData(uri))
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW)
         intent.setDataAndType(uri, mime)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -327,7 +332,7 @@ class MainActivity : AppCompatActivity() {
         send.type = mime
         send.putExtra(Intent.EXTRA_STREAM, uri)
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val chooser = Intent.createChooser(send, "Share")
+        val chooser = Intent.createChooser(send, tr("Share"))
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             startActivity(chooser)
@@ -349,7 +354,8 @@ class MainActivity : AppCompatActivity() {
     fun pickWhatsAppFolder() {
         val initial = android.provider.DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents",
-            "primary:Android/media/com.whatsapp/WhatsApp/Media/.Statuses"
+            if (Prefs.waBusiness) "primary:Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses"
+            else "primary:Android/media/com.whatsapp/WhatsApp/Media/.Statuses"
         )
         treePicker.launch(initial)
     }

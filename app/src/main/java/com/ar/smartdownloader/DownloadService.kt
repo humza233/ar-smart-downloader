@@ -72,6 +72,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
 
+        Lang.load(this)
         createChannel()
         startForeground(
             ONGOING_ID,
@@ -211,12 +212,10 @@ class DownloadService : Service() {
         }
         task.message = ""
 
-        val allowed = setOf("mp4", "mkv", "webm", "mov", "3gp", "flv", "ts",
-    "mp3", "m4a", "aac", "opus", "ogg", "wav",
-    "jpg", "jpeg", "png", "webp", "gif")
-val files = tmpDir.listFiles()
-    ?.filter { it.isFile && it.extension.lowercase() in allowed }
-    ?: emptyList()
+        val files = tmpDir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in setOf("mp4", "mkv", "webm", "mov", "3gp", "flv", "ts",
+                "mp3", "m4a", "aac", "opus", "ogg", "wav", "jpg", "jpeg", "png", "webp", "gif") }
+            ?: emptyList()
         if (files.isEmpty()) {
             tmpDir.deleteRecursively()
             throw IllegalStateException("The download finished but no file was created.")
@@ -246,7 +245,7 @@ val files = tmpDir.listFiles()
     // ---------- Notifications ----------
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, tr("Downloads"), NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -324,7 +323,7 @@ val files = tmpDir.listFiles()
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(logo)
-            .setContentTitle(if (success) "Download complete" else "Download failed")
+            .setContentTitle(if (success) tr("Download complete") else tr("Download failed"))
             .setContentText(task.title)
             .setAutoCancel(true)
             .setContentIntent(if (success) viewIntent(task) else openAppIntent())

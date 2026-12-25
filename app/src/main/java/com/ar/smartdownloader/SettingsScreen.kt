@@ -10,7 +10,7 @@ import androidx.appcompat.widget.SwitchCompat
 
 class SettingsScreen(act: MainActivity) : Screen(act) {
 
-    private val qualityNames = listOf("Best available", "1080p", "720p", "480p", "360p")
+    private val qualityNames = listOf(tr("Best available"), "1080p", "720p", "480p", "360p")
     private val qualityHeights = listOf(0, 1080, 720, 480, 360)
 
     // Segmented buttons are Light, Dark, System; the saved values are 1, 2, 0
@@ -21,13 +21,13 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     override fun build(): View {
         val (scroll, body) = ui.page()
-        body.addView(ui.header("Settings", "Make the app yours."))
+        body.addView(ui.header(tr("Settings"), tr("Make the app yours.")))
 
         // Appearance
         val appearance = ui.card()
-        appearance.addView(ui.tv("Appearance", 15f, p.text, 1))
+        appearance.addView(ui.tv(tr("Appearance"), 15f, p.text, 1))
         val current = themeValues.indexOf(Prefs.themeMode(act)).coerceAtLeast(0)
-        appearance.addView(ui.segmented(listOf("Light", "Dark", "System"), current) { index ->
+        appearance.addView(ui.segmented(listOf(tr("Light"), tr("Dark"), tr("System")), current) { index ->
             val mode = themeValues[index]
             if (mode != Prefs.themeMode(act)) {
                 Prefs.setThemeMode(act, mode)
@@ -42,11 +42,21 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         })
         body.addView(appearance)
 
+        val language = ui.card()
+        language.addView(ui.tv("Language / زبان", 15f, p.text, 1))
+        language.addView(ui.segmented(listOf("English", "اردو"), if (Lang.urdu) 1 else 0) { index ->
+            if ((index == 1) != Lang.urdu) {
+                Lang.set(act, index == 1)
+                act.recreate()
+            }
+        })
+        body.addView(language)
+
         // Download options
         val options = ui.card(4)
 
         qualityValue = ui.tv(qualityName(Prefs.defaultHeight(act)), 15f, p.link, 2)
-        val qualityRow = ui.settingRow("Default quality", qualityValue)
+        val qualityRow = ui.settingRow(tr("Default quality"), qualityValue)
         qualityRow.setOnClickListener { chooseQuality() }
         options.addView(qualityRow)
 
@@ -56,19 +66,19 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         wifi.trackTintList = ColorStateList(states, intArrayOf(p.green, p.tile))
         wifi.thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.WHITE))
         wifi.setOnCheckedChangeListener { _, checked -> Prefs.setWifiOnly(act, checked) }
-        options.addView(ui.settingRow("Download on Wi-Fi only", wifi))
+        options.addView(ui.settingRow(tr("Download on Wi-Fi only"), wifi))
 
-        options.addView(ui.settingRow("Save location", ui.tv("Downloads/${Storage.FOLDER}", 14f, p.muted)))
+        options.addView(ui.settingRow(tr("Save location"), ui.tv("Downloads/${Storage.FOLDER}", 14f, p.muted)))
 
-        engineValue = ui.tv("Tap to update", 14f, p.muted)
-        val engineRow = ui.settingRow("Download engine", engineValue)
+        engineValue = ui.tv(tr("Tap to update"), 14f, p.muted)
+        val engineRow = ui.settingRow(tr("Download engine"), engineValue)
         engineRow.setOnClickListener { updateEngine() }
         options.addView(engineRow)
         body.addView(options)
 
         // About, Terms, Licenses
         val links = ui.card(4)
-        links.addView(linkRow("About") { act.openSub(InfoScreens.about(act)) })
+        links.addView(linkRow(tr("About")) { act.openSub(InfoScreens.about(act)) })
         links.addView(linkRow("Terms & Usage Policy") { act.openSub(InfoScreens.terms(act)) })
         links.addView(linkRow("Open-source licenses") { act.openSub(InfoScreens.licenses(act)) })
         body.addView(links)
@@ -89,7 +99,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun chooseQuality() {
         AlertDialog.Builder(act)
-            .setTitle("Default quality")
+            .setTitle(tr("Default quality"))
             .setItems(qualityNames.toTypedArray()) { _, which ->
                 Prefs.setDefaultHeight(act, qualityHeights[which])
                 qualityValue.text = qualityNames[which]
@@ -102,13 +112,13 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             act.toast("The engine is still starting. Try again in a moment.")
             return
         }
-        engineValue.text = "Updating..."
+        engineValue.text = tr("Updating...")
         Thread {
             val message = try {
                 Engine.updateEngine(act.application)
-                "Up to date"
+                tr("Up to date")
             } catch (e: Throwable) {
-                "Update failed"
+                tr("Update failed")
             }
             act.runOnUiThread { engineValue.text = message }
         }.start()
