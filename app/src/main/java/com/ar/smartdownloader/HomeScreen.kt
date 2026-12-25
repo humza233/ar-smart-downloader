@@ -171,7 +171,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun extractLink(raw: String): String =
-        Regex("""https?://\S+""").find(raw)?.value ?: raw.trim()
+    Regex("""https?://\S+""").find(raw)?.value
+        ?: raw.trim().takeUnless { it.startsWith("-") }
+        ?: ""
 
     private fun onPaste() {
         val clipboard = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
