@@ -11,8 +11,8 @@ android {
         applicationId = "com.ar.smartdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.10"
+        versionCode = 9
+        versionName = "1.11"
 
         // Only arm64 (most modern phones) to keep the APK size small
         ndk {
