@@ -250,7 +250,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                 val result = InfoFetcher.fetch(act.application, url)
                 act.runOnUiThread { showInfo(url, result) }
             } catch (e: Throwable) {
-                act.runOnUiThread { setStatus("Could not read this link. " + shorten(e.message)) }
+                val yt = url.contains("youtube.com", true) || url.contains("youtu.be", true)
+act.runOnUiThread {
+    if (yt) setStatus("Click on Download button", 20f)
+    else setStatus("Could not read this link. " + shorten(e.message))
+}
             }
         }.start()
     }
