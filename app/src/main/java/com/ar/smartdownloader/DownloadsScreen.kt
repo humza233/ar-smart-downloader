@@ -48,7 +48,8 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
     private fun refresh() {
         val all = DownloadQueue.tasks()
         val shown = if (showCompleted) {
-            all.filter { it.state == TaskState.DONE }.reversed()
+            all.filter { it.state == TaskState.DONE }
+    .sortedByDescending { it.savedUri?.lastPathSegment?.toLongOrNull() ?: 0L }
         } else {
             all.filter { it.state != TaskState.DONE }
         }
