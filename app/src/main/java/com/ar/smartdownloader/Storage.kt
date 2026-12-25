@@ -87,7 +87,7 @@ object Storage {
                 )
             }
         }
-        return result
+                return result.sortedByDescending { it.uri.lastPathSegment?.toLongOrNull() ?: 0L }
     }
 
     fun exists(ctx: Context, uri: Uri): Boolean {
