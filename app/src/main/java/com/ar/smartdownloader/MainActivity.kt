@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "1.10"
+        const val APP_VERSION = "1.11"
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         const val TAB_HOME = 0
         const val TAB_DOWNLOADS = 1
