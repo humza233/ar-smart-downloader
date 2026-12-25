@@ -11,12 +11,31 @@ android {
         applicationId = "com.ar.smartdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.11"
+        versionCode = 10
+        versionName = "1.12"
 
         // Only arm64 (most modern phones) to keep the APK size small
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    // Signing key comes from the build environment (GitHub Secrets), never from the repository
+    signingConfigs {
+        val ks = System.getenv("KEYSTORE_FILE")
+        if (ks != null) {
+            create("release") {
+                storeFile = file(ks)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
