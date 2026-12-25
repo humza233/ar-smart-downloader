@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 8
-        versionName = "1.8"
+        versionName = "1.10"
 
         // Only arm64 (most modern phones) to keep the APK size small
         ndk {
