@@ -211,9 +211,12 @@ class DownloadService : Service() {
         }
         task.message = ""
 
-        val files = tmpDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-            ?: emptyList()
+        val allowed = setOf("mp4", "mkv", "webm", "mov", "3gp", "flv", "ts",
+    "mp3", "m4a", "aac", "opus", "ogg", "wav",
+    "jpg", "jpeg", "png", "webp", "gif")
+val files = tmpDir.listFiles()
+    ?.filter { it.isFile && it.extension.lowercase() in allowed }
+    ?: emptyList()
         if (files.isEmpty()) {
             tmpDir.deleteRecursively()
             throw IllegalStateException("The download finished but no file was created.")
