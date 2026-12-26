@@ -1,7 +1,12 @@
--dontobfuscate
--keepattributes *Annotation*,Signature
+-keep class com.ar.smartdownloader.** { *; }
+-keepclassmembers class com.ar.smartdownloader.** { *; }
+
 -keep class com.yausername.** { *; }
--keep class com.fasterxml.jackson.** { *; }
--keep class org.apache.commons.compress.** { *; }
--dontwarn com.fasterxml.jackson.**
--dontwarn org.apache.commons.compress.**
+-keepclassmembers class com.yausername.** { *; }
+
+-keep class io.github.junkfood02.** { *; }
+-keepclassmembers class io.github.junkfood02.** { *; }
+
+-keepattributes Signature,InnerClasses,EnclosingMethod,AnnotationDefault
+-dontwarn com.yausername.**
+-dontwarn io.github.junkfood02.**
