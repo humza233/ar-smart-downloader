@@ -22,7 +22,7 @@ object TrialUi {
         }
 
         val info = TextView(activity).apply {
-            text = "Agar aapke dost ne referral code diya hai to yahan enter karein (uske trial days start/extend honge). Agar code nahi hai to Band Karein / Skip dabayein."
+            text = "Dost ka referral code ho to enter karein (uske trial days start/extend honge). Agar nahi hai to Band Karein dabayein."
             textSize = 14f
             setTextColor(activity.palette.muted)
         }
@@ -69,10 +69,9 @@ object TrialUi {
         val phone = TrialManager.BUY_PHONE
         AlertDialog.Builder(activity)
             .setTitle("Buy Full Version")
-            .setMessage("Full version lene ke liye contact karein:\n$phone")
+            .setMessage("Full version ke liye contact karein:\n$phone")
             .setPositiveButton("WhatsApp") { _, _ ->
-                val url = "https://wa.me/92${phone.removePrefix("0")}"
-                activity.openUrl(url)
+                activity.openUrl("https://wa.me/92${phone.removePrefix("0")}")
             }
             .setNeutralButton("Call") { _, _ ->
                 activity.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
