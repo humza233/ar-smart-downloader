@@ -113,7 +113,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
             card.addView(ui.tv(tr("Trial expired"), 16f, p.text, 1))
             card.addView(
                 ui.tv(
-                    "Free trial khatam ho gaya hai. WhatsApp Status dekhne aur save karne ke liye Full Version buy karein.",
+                    "Free trial expired. Buy Full Version in Settings to view and save WhatsApp statuses.",
                     14f, p.muted
                 )
             )
@@ -192,7 +192,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     private fun saveAll(list: List<StatusFile>) {
         if (!act.trialStatus.isActive) {
             render()
-            act.toast("Free trial khatam ho gaya hai.")
+            act.toast("Free trial expired. Downloads are locked.")
             return
         }
         val todo = list.filter { saved.add(it.name) }
@@ -218,7 +218,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     private fun saveStatus(f: StatusFile) {
         if (!act.trialStatus.isActive) {
             render()
-            act.toast("Free trial khatam ho gaya hai.")
+            act.toast("Free trial expired. Downloads are locked.")
             return
         }
         Thread {
