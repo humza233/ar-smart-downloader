@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -40,10 +41,19 @@ jobs:
       - name: APK ka naam run number ke sath rakho
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/AR-Smart-Downloader-run${{ github.run_number }}.apk
+          ls -la app/build/outputs/apk/release
+          found=0
+          for apk in app/build/outputs/apk/release/*.apk; do
+            [ -e "$apk" ] || continue
+            found=1
+            base=$(basename "$apk" .apk)
+            cp "$apk" "dist/${base}-run${{ github.run_number }}.apk"
+          done
+          ls -lh dist
+          test "$found" -eq 1
 
       - uses: actions/upload-artifact@v4
         with:
           name: AR-Smart-Downloader-run${{ github.run_number }}
-          path: dist/AR-Smart-Downloader-run${{ github.run_number }}.apk
+          path: dist/*.apk
           if-no-files-found: error
