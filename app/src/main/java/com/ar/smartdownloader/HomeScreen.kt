@@ -103,7 +103,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             }
         }
         field.addView(input, ui.lp(0, Ui.WRAP, weight = 1f))
-        inputRow.addView(field, ui.lp(0, Ui.dp(48), weight = 1f))
+        inputRow.addView(field, ui.lp(0, ui.dp(48), weight = 1f))
         inputRow.addView(ui.outlineButton(tr("Paste")) { onPaste() }, ui.lp(Ui.WRAP, ui.dp(48)))
         card.addView(inputRow)
         body.addView(card)
@@ -171,8 +171,8 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             trialLabel.text = "Trial expired · Downloads locked"
             trialLabel.setTextColor(p.muted)
             buyBtn.visibility = View.VISIBLE
-            val codePart = if (s.refCode.isNotEmpty()) " Aapka code: ${s.refCode}." else ""
-            trialLockNotice.text = "Download locked: Free trial khatam ho gaya.$codePart Settings se Buy Full Version karein (${TrialManager.BUY_PHONE})."
+            val codePart = if (s.refCode.isNotEmpty()) " Your code: ${s.refCode}." else ""
+            trialLockNotice.text = "Download locked: Free trial expired.$codePart Open Settings to buy Full Version (WhatsApp: ${TrialManager.BUY_WHATSAPP})."
             trialLockNotice.visibility = View.VISIBLE
         }
     }
@@ -377,7 +377,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun onDownload() {
         if (!act.trialStatus.isActive) {
             refreshTrialBanner()
-            act.toast("Free trial khatam ho gaya hai. Download locked.")
+            act.toast("Free trial expired. Downloads are locked.")
             return
         }
         if (!Engine.ready) {
