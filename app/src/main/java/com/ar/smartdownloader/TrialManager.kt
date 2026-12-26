@@ -14,7 +14,7 @@ data class TrialStatus(
 )
 
 object TrialManager {
-    private const val SCRIPT_URL = "YAHAN_APNA_GOOGLE_SCRIPT_WEB_APP_URL_DALEN"
+    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
     private const val PREF_NAME = "trial_prefs"
 
     fun getDeviceId(context: Context): String {
