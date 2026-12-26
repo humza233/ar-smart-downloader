@@ -1,10 +1,6 @@
 package com.ar.smartdownloader
 
 import android.content.ClipboardManager
-import androidx.appcompat.app.AlertDialog
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import org.json.JSONObject
 import android.content.Context
 import android.text.InputType
 import android.text.TextUtils
@@ -16,7 +12,11 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 
 class HomeScreen(act: MainActivity) : Screen(act) {
 
@@ -32,6 +32,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private lateinit var engineBanner: TextView
     private lateinit var runningLabel: TextView
     private lateinit var trialLabel: TextView
+    private lateinit var buyBtn: View
     private lateinit var trialLockNotice: TextView
 
     private var info: MediaInfo? = null
@@ -67,12 +68,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
         val card = ui.card()
 
-        // Remaining trial + Buy Full Version (opens Settings page directly)
         val trialRow = ui.hbox(8)
         trialRow.gravity = Gravity.CENTER_VERTICAL
         trialLabel = ui.tv("", 13f, p.link, 1)
         trialRow.addView(trialLabel, ui.lp(0, Ui.WRAP, weight = 1f))
-        val buyBtn = ui.outlineButton(tr("Buy Full Version")) {
+        buyBtn = ui.outlineButton(tr("Buy Full Version")) {
             act.selectTab(MainActivity.TAB_SETTINGS)
         }
         trialRow.addView(buyBtn, ui.lp(Ui.WRAP, ui.dp(34)))
@@ -103,7 +103,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             }
         }
         field.addView(input, ui.lp(0, Ui.WRAP, weight = 1f))
-        inputRow.addView(field, ui.lp(0, ui.dp(48), weight = 1f))
+        inputRow.addView(field, ui.lp(0, Ui.dp(48), weight = 1f))
         inputRow.addView(ui.outlineButton(tr("Paste")) { onPaste() }, ui.lp(Ui.WRAP, ui.dp(48)))
         card.addView(inputRow)
         body.addView(card)
@@ -157,13 +157,20 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     fun refreshTrialBanner() {
         if (!isBuilt) return
         val s = act.trialStatus
-        if (s.isActive) {
+        if (s.isPro) {
+            trialLabel.text = "Full Version (Pro)"
+            trialLabel.setTextColor(p.green)
+            buyBtn.visibility = View.GONE
+            trialLockNotice.visibility = View.GONE
+        } else if (s.isActive) {
             trialLabel.text = "Remaining Trial: ${s.daysLeft} days"
             trialLabel.setTextColor(p.link)
+            buyBtn.visibility = View.VISIBLE
             trialLockNotice.visibility = View.GONE
         } else {
             trialLabel.text = "Trial expired · Downloads locked"
             trialLabel.setTextColor(p.muted)
+            buyBtn.visibility = View.VISIBLE
             val codePart = if (s.refCode.isNotEmpty()) " Aapka code: ${s.refCode}." else ""
             trialLockNotice.text = "Download locked: Free trial khatam ho gaya.$codePart Settings se Buy Full Version karein (${TrialManager.BUY_PHONE})."
             trialLockNotice.visibility = View.VISIBLE
