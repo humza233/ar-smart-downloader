@@ -124,7 +124,6 @@ class MainActivity : AppCompatActivity() {
         handleShare(intent)
         handleOpenDownloads(intent)
 
-        // First-time install referral popup (with close/skip option) + live trial & update check
         TrialUi.showFirstLaunchReferralDialog(this)
         UpdateManager.checkAndPrompt(this, trialStatus.update)
         verifyTrialStatus()
@@ -148,7 +147,6 @@ class MainActivity : AppCompatActivity() {
                 val method = HomeScreen::class.java.getDeclaredMethod("refreshTrialBanner")
                 method.invoke(home)
             } catch (_: Throwable) {
-                // Add refreshTrialBanner() in HomeScreen.kt as shown below
             }
         }
         UpdateManager.checkAndPrompt(this, status.update)
