@@ -319,4 +319,26 @@ object TrialManager {
             }
 
             try {
-                OutputStream
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body)
+                    writer.flush()
+                }
+
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: break
+                    currentUrl = location
+                    redirects++
+                    continue
+                }
+
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
+                return reader.use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects")
+    }
+}
