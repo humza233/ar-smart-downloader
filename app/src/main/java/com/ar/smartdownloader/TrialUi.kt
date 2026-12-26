@@ -13,7 +13,7 @@ import android.widget.TextView
 object TrialUi {
 
     fun showFirstLaunchReferralDialog(activity: MainActivity) {
-        if (TrialManager.isFirstLaunchPopupShown(activity)) return
+        if (!TrialManager.shouldShowFirstLaunchPopup(activity)) return
 
         val pad = activity.ui.dp(16)
         val box = LinearLayout(activity).apply {
