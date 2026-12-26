@@ -38,11 +38,14 @@ class MainActivity : AppCompatActivity() {
     lateinit var palette: Palette
     lateinit var ui: Ui
     var trialStatus: TrialStatus = TrialStatus(
+        ok = true,
         isActive = true,
+        isPro = false,
+        trialStarted = false,
         daysLeft = 30,
+        deviceId = "",
         refCode = "",
-        usedRef = false,
-        trialStarted = false
+        usedRef = false
     )
         private set
 
@@ -121,8 +124,9 @@ class MainActivity : AppCompatActivity() {
         handleShare(intent)
         handleOpenDownloads(intent)
 
-        // First-time install referral popup (with close/skip option) + live trial check
+        // First-time install referral popup (with close/skip option) + live trial & update check
         TrialUi.showFirstLaunchReferralDialog(this)
+        UpdateManager.checkAndPrompt(this, trialStatus.update)
         verifyTrialStatus()
     }
 
@@ -147,6 +151,7 @@ class MainActivity : AppCompatActivity() {
                 // Add refreshTrialBanner() in HomeScreen.kt as shown below
             }
         }
+        UpdateManager.checkAndPrompt(this, status.update)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -154,6 +159,11 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         handleShare(intent)
         handleOpenDownloads(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        UpdateManager.resumePendingInstallIfAny(this)
     }
 
     override fun onStart() {
