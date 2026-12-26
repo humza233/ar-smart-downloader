@@ -37,19 +37,23 @@ class MainActivity : AppCompatActivity() {
 
     lateinit var palette: Palette
     lateinit var ui: Ui
+    var trialStatus: TrialStatus = TrialStatus(
+        isActive = true,
+        daysLeft = 30,
+        refCode = "",
+        usedRef = false,
+        trialStarted = false
+    )
+        private set
 
     private class NavItem(val icon: ImageView, val label: TextView, val fixedIconColor: Int?)
 
-    private lateinit var rootLayout: LinearLayout
     private lateinit var content: FrameLayout
-    private lateinit var navBar: View
     private lateinit var screens: List<Screen>
     private val nav = ArrayList<NavItem>()
     private var tab = TAB_HOME
     private var subScreenOpen = false
-    private var trialLocked = false
 
-    // Folder picker for the WhatsApp statuses page
     private val treePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) onTreePicked(uri)
     }
@@ -72,6 +76,7 @@ class MainActivity : AppCompatActivity() {
         Lang.load(this)
         palette = Palette(night)
         ui = Ui(this, palette)
+        trialStatus = TrialManager.getCachedStatus(this)
 
         window.statusBarColor = palette.bg
         window.navigationBarColor = palette.bg
@@ -89,21 +94,17 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen(this)
         )
 
-        rootLayout = LinearLayout(this)
-        rootLayout.orientation = LinearLayout.VERTICAL
-        rootLayout.setBackgroundColor(palette.bg)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(palette.bg)
         content = FrameLayout(this)
-        navBar = buildNav()
-        rootLayout.addView(content, ui.lp(Ui.MATCH, 0, weight = 1f))
-        rootLayout.addView(navBar, ui.lp(Ui.MATCH, Ui.WRAP))
-        setContentView(rootLayout)
+        root.addView(content, ui.lp(Ui.MATCH, 0, weight = 1f))
+        root.addView(buildNav(), ui.lp(Ui.MATCH, Ui.WRAP))
+        setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (trialLocked) {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                } else if (subScreenOpen) {
+                if (subScreenOpen) {
                     closeSub()
                 } else if (tab != TAB_HOME) {
                     selectTab(TAB_HOME)
@@ -120,52 +121,34 @@ class MainActivity : AppCompatActivity() {
         handleShare(intent)
         handleOpenDownloads(intent)
 
-        // Check 30-day free trial / referral status from Google Sheet
+        // First-time install referral popup (with close/skip option) + live trial check
+        TrialUi.showFirstLaunchReferralDialog(this)
         verifyTrialStatus()
     }
 
     fun verifyTrialStatus() {
-        // Pehle cached status apply karein (instant UI ke liye)
-        val cached = TrialManager.getCachedStatus(this)
-        if (!cached.isActive && cached.refCode.isNotEmpty()) {
-            showTrialLockScreen(cached)
-        }
-
-        // Phir server (Google Sheet) se live status fetch karein
         TrialManager.checkTrial(this) { status ->
             runOnUiThread {
-                if (status == null) {
-                    // Agar internet off hai aur cache bhi expired hai to lock rakhein
-                    if (!cached.isActive && cached.refCode.isNotEmpty()) {
-                        showTrialLockScreen(cached)
-                    }
-                    return@runOnUiThread
-                }
-
-                if (status.isActive) {
-                    unlockApp()
-                } else {
-                    showTrialLockScreen(status)
+                if (status != null) {
+                    onTrialStatusUpdated(status)
                 }
             }
         }
     }
 
-    private fun showTrialLockScreen(status: TrialStatus) {
-        trialLocked = true
-        navBar.visibility = View.GONE
-        content.removeAllViews()
-        content.addView(TrialLockView.build(this, status))
+    fun onTrialStatusUpdated(status: TrialStatus) {
+        trialStatus = status
+        val home = screens.getOrNull(TAB_HOME) as? HomeScreen
+        if (home != null && home.isBuilt) {
+            try {
+                val method = HomeScreen::class.java.getDeclaredMethod("refreshTrialBanner")
+                method.invoke(home)
+            } catch (_: Throwable) {
+                // Add refreshTrialBanner() in HomeScreen.kt as shown below
+            }
+        }
     }
 
-    private fun unlockApp() {
-        if (!trialLocked) return
-        trialLocked = false
-        navBar.visibility = View.VISIBLE
-        selectTab(tab)
-    }
-
-    // The app is already open and a link arrives through Share
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -187,8 +170,6 @@ class MainActivity : AppCompatActivity() {
     private fun notifyDownloadsChanged() {
         for (s in screens) if (s.isBuilt) s.onDownloadsChanged()
     }
-
-    // ---------- Navigation ----------
 
     private fun buildNav(): View {
         val wrap = ui.vbox()
@@ -234,7 +215,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun selectTab(index: Int) {
-        if (trialLocked) return
         subScreenOpen = false
         tab = index
         content.removeAllViews()
@@ -244,7 +224,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun openSub(view: View) {
-        if (trialLocked) return
         subScreenOpen = true
         content.removeAllViews()
         content.addView(view)
@@ -255,15 +234,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun openActiveDownloads() {
-        if (trialLocked) return
         (screens[TAB_DOWNLOADS] as DownloadsScreen).showActive()
         selectTab(TAB_DOWNLOADS)
     }
 
-    // ---------- Link from the Share menu ----------
-
     private fun handleShare(source: Intent?) {
-        if (trialLocked) return
         val shared = source ?: return
         if (shared.action != Intent.ACTION_SEND) return
         val text = shared.getStringExtra(Intent.EXTRA_TEXT) ?: return
@@ -275,15 +250,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleOpenDownloads(source: Intent?) {
-        if (trialLocked) return
         val i = source ?: return
         if (i.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) {
             i.removeExtra(EXTRA_OPEN_DOWNLOADS)
             openActiveDownloads()
         }
     }
-
-    // ---------- Engine ----------
 
     private fun startEngine() {
         Thread {
@@ -306,8 +278,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- Things the pages share ----------
-
     fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -321,8 +291,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun enqueue(url: String, audio: Boolean, maxHeight: Int, title: String, thumb: String?): Boolean {
-        if (trialLocked) {
-            toast("Trial expired. Share with a friend to unlock 7 days.")
+        if (!trialStatus.isActive) {
+            toast("Free trial khatam ho gaya hai. Download locked — Buy Full Version ya referral use karein.")
             return false
         }
         if (!Links.isValid(url)) {
@@ -343,8 +313,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun resumeTask(task: DownloadTask) {
-        if (trialLocked) {
-            toast("Trial expired. Share with a friend to unlock 7 days.")
+        if (!trialStatus.isActive) {
+            toast("Free trial khatam ho gaya hai. Download locked — Buy Full Version ya referral use karein.")
             return
         }
         if (!canDownloadNow()) {
@@ -404,8 +374,6 @@ class MainActivity : AppCompatActivity() {
             toast("No app found to open this link.")
         }
     }
-
-    // ---------- WhatsApp folder permission ----------
 
     fun pickWhatsAppFolder() {
         val initial = android.provider.DocumentsContract.buildDocumentUri(
