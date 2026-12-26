@@ -31,6 +31,8 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private lateinit var status: TextView
     private lateinit var engineBanner: TextView
     private lateinit var runningLabel: TextView
+    private lateinit var trialLabel: TextView
+    private lateinit var trialLockNotice: TextView
 
     private var info: MediaInfo? = null
     private var checkedUrl: String? = null
@@ -67,6 +69,18 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
         // Link card
         val card = ui.card()
+
+        // Remaining trial + Buy Full Version right above "Video link"
+        val trialRow = ui.hbox(8)
+        trialRow.gravity = Gravity.CENTER_VERTICAL
+        trialLabel = ui.tv("", 13f, p.link, 1)
+        trialRow.addView(trialLabel, ui.lp(0, Ui.WRAP, weight = 1f))
+        val buyBtn = ui.outlineButton(tr("Buy Full Version")) {
+            TrialUi.showBuyFullVersionDialog(act)
+        }
+        trialRow.addView(buyBtn, ui.lp(Ui.WRAP, ui.dp(34)))
+        card.addView(trialRow)
+
         card.addView(ui.tv(tr("Video link"), 13f, p.muted))
         val inputRow = ui.hbox(8)
         val field = ui.hbox(8)
@@ -108,6 +122,16 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         // Download button
         body.addView(ui.primaryButton(tr("Download")) { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
 
+        // Inline lock message right near the Download button (app itself stays unlocked)
+        trialLockNotice = ui.tv("", 13f, p.text, 4)
+        trialLockNotice.background = ui.shape(p.segBg, 12)
+        trialLockNotice.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        trialLockNotice.visibility = View.GONE
+        trialLockNotice.setOnClickListener { TrialUi.showBuyFullVersionDialog(act) }
+        body.addView(trialLockNotice)
+
+        refreshTrialBanner()
+
         // How many downloads are running right now
         runningLabel = ui.tv("", 14f, p.muted, 1)
         runningLabel.gravity = Gravity.CENTER
@@ -139,6 +163,22 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         return scroll
     }
 
+    fun refreshTrialBanner() {
+        if (!isBuilt) return
+        val s = act.trialStatus
+        if (s.isActive) {
+            trialLabel.text = "Remaining Trial: ${s.daysLeft} days"
+            trialLabel.setTextColor(p.link)
+            trialLockNotice.visibility = View.GONE
+        } else {
+            trialLabel.text = "Trial expired · Downloads locked"
+            trialLabel.setTextColor(p.muted)
+            val codePart = if (s.refCode.isNotEmpty()) " Aapka code: ${s.refCode}." else ""
+            trialLockNotice.text = "Download locked: Free trial khatam ho gaya.$codePart Full version ke liye ${TrialManager.BUY_PHONE} par contact karein."
+            trialLockNotice.visibility = View.VISIBLE
+        }
+    }
+
     // ---------- Engine start-up message ----------
 
     fun setEngineBanner(message: String) {
@@ -149,7 +189,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     // ---------- How many downloads run ----------
 
-    override fun onShow() = updateRunning()
+    override fun onShow() {
+        refreshTrialBanner()
+        updateRunning()
+    }
 
     override fun onDownloadsChanged() = updateRunning()
 
@@ -208,7 +251,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun onTextChanged() {
         val now = extractLink(input.text.toString())
         if (checkedUrl != null && now != checkedUrl) resetPreview()
-        else if (checkedUrl == null) setStatus("")   // an old message no longer applies to the new text
+        else if (checkedUrl == null) setStatus("")
     }
 
     private fun resetPreview() {
@@ -223,7 +266,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         setStatus("")
     }
 
-    /** Shows a message in the place of the preview card; an empty text hides it. */
     private fun setStatus(message: String, size: Float = 16f) {
         status.text = message
         status.textSize = size
@@ -289,7 +331,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun showInfo(url: String, result: MediaInfo) {
-        if (extractLink(input.text.toString()) != url) return   // the link was changed meanwhile
+        if (extractLink(input.text.toString()) != url) return
         info = result
         checkedUrl = url
 
@@ -347,6 +389,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     // ---------- Download ----------
 
     private fun onDownload() {
+        if (!act.trialStatus.isActive) {
+            refreshTrialBanner()
+            act.toast("Free trial khatam ho gaya hai. Download locked.")
+            return
+        }
         if (!Engine.ready) {
             act.toast("The download engine is updating. Please wait a moment.")
             return
