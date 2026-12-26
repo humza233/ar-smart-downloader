@@ -1,206 +1,148 @@
 package com.ar.smartdownloader
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+    val notes: String,
+    val force: Boolean
+)
 
 data class TrialStatus(
+    val ok: Boolean,
     val isActive: Boolean,
+    val isPro: Boolean,
+    val trialStarted: Boolean,
     val daysLeft: Int,
+    val deviceId: String,
     val refCode: String,
     val usedRef: Boolean,
-    val trialStarted: Boolean,
-    val isPro: Boolean = false
+    val message: String = "",
+    val update: UpdateInfo? = null
 )
 
 object TrialManager {
-    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
-    private const val PREF_NAME = "trial_prefs"
-    const val BUY_WHATSAPP = "03057095870"
-    const val BUY_PRICE_LABEL = "Buy Full Version in Just 250/-Only Once"
+
+    // Apne live Apps Script Web App (/exec) URL se replace karein
+    const val SCRIPT_URL = "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec"
+
+    const val WHATSAPP_NUMBER = "03057095870"
+    const val PRO_PRICE_LABEL = "250/- Only Once"
+
+    private const val PREFS_NAME = "trial_prefs"
+    private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_IS_ACTIVE = "is_active"
+    private const val KEY_IS_PRO = "is_pro"
+    private const val KEY_TRIAL_STARTED = "trial_started"
+    private const val KEY_DAYS_LEFT = "days_left"
+    private const val KEY_REF_CODE = "ref_code"
+    private const val KEY_USED_REF = "used_ref"
+    private const val KEY_UPDATE_CODE = "update_version_code"
+    private const val KEY_UPDATE_NAME = "update_version_name"
+    private const val KEY_UPDATE_URL = "update_apk_url"
+    private const val KEY_UPDATE_NOTES = "update_notes"
+    private const val KEY_UPDATE_FORCE = "update_force"
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun getDeviceId(context: Context): String {
-        return Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ANDROID_ID
-        ) ?: "unknown-device"
-    }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_DEVICE_ID, null)
+        if (!saved.isNullOrBlank()) return saved
 
-    fun shouldShowFirstLaunchPopup(context: Context): Boolean {
-        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        if (p.getBoolean("first_popup_done", false)) return false
-
-        return try {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            val isFreshInstall = info.firstInstallTime == info.lastUpdateTime
-            if (!isFreshInstall) {
-                markFirstLaunchPopupShown(context)
-            }
-            isFreshInstall
+        val androidId = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         } catch (_: Throwable) {
-            false
+            null
         }
-    }
-
-    fun markFirstLaunchPopupShown(context: Context) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean("first_popup_done", true).apply()
+        val finalId = if (!androidId.isNullOrBlank()) androidId else "dev_${System.currentTimeMillis()}"
+        prefs.edit().putString(KEY_DEVICE_ID, finalId).apply()
+        return finalId
     }
 
     fun getCachedStatus(context: Context): TrialStatus {
-        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val isPro = p.getBoolean("is_pro", false)
-        return TrialStatus(
-            isActive = isPro || p.getBoolean("is_active", true),
-            daysLeft = if (isPro) 9999 else p.getInt("days_left", 30),
-            refCode = p.getString("ref_code", "") ?: "",
-            usedRef = p.getBoolean("used_ref", false),
-            trialStarted = p.getBoolean("trial_started", false),
-            isPro = isPro
-        )
-    }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val deviceId = getDeviceId(context)
+        val isPro = prefs.getBoolean(KEY_IS_PRO, false)
+        val isActive = isPro || prefs.getBoolean(KEY_IS_ACTIVE, false)
+        val trialStarted = prefs.getBoolean(KEY_TRIAL_STARTED, false)
+        val daysLeft = if (isPro) 9999 else prefs.getInt(KEY_DAYS_LEFT, 0)
+        val refCode = prefs.getString(KEY_REF_CODE, "") ?: ""
+        val usedRef = prefs.getBoolean(KEY_USED_REF, false)
 
-    private fun saveStatus(context: Context, status: TrialStatus) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-            .putBoolean("is_active", status.isPro || status.isActive)
-            .putInt("days_left", status.daysLeft)
-            .putString("ref_code", status.refCode)
-            .putBoolean("used_ref", status.usedRef)
-            .putBoolean("trial_started", status.trialStarted)
-            .putBoolean("is_pro", status.isPro)
-            .apply()
-    }
-
-    fun checkTrial(context: Context, onResult: (TrialStatus?) -> Unit) {
-        request(context, "check", null) { ok, json, err ->
-            if (!ok || json == null) {
-                android.util.Log.e("TrialManager", "checkTrial failed: $err")
-                onResult(null)
-                return@request
-            }
-            val cached = getCachedStatus(context)
-            val status = parseStatus(json, fallbackActive = cached.isActive, fallbackPro = cached.isPro)
-            saveStatus(context, status)
-            onResult(status)
-        }
-    }
-
-    fun startTrialWithReferral(
-        context: Context,
-        friendCode: String?,
-        onResult: (Boolean, String, TrialStatus?) -> Unit
-    ) {
-        request(context, "start_trial", friendCode) { ok, json, err ->
-            if (!ok || json == null) {
-                onResult(false, err ?: "Network error", null)
-                return@request
-            }
-            val cached = getCachedStatus(context)
-            val status = parseStatus(json, fallbackActive = true, fallbackPro = cached.isPro)
-            saveStatus(context, status)
-            val msg = json.optString("message", if (ok) "Trial started." else "Failed")
-            onResult(json.optBoolean("ok", ok), msg, status)
-        }
-    }
-
-    fun redeemReferral(
-        context: Context,
-        code: String,
-        onResult: (Boolean, String, TrialStatus?) -> Unit
-    ) {
-        request(context, "redeem", code) { ok, json, err ->
-            if (!ok || json == null) {
-                onResult(false, err ?: "Network error", null)
-                return@request
-            }
-            val cached = getCachedStatus(context)
-            val status = parseStatus(json, fallbackActive = cached.isActive, fallbackPro = cached.isPro)
-            saveStatus(context, status)
-            val msg = json.optString("message", "Updated")
-            onResult(json.optBoolean("ok", false), msg, status)
-        }
-    }
-
-    fun restoreReferral(
-        context: Context,
-        code: String,
-        onResult: (Boolean, String, TrialStatus?) -> Unit
-    ) {
-        request(context, "restore", code) { ok, json, err ->
-            if (!ok || json == null) {
-                onResult(false, err ?: "Network error", null)
-                return@request
-            }
-            val cached = getCachedStatus(context)
-            val status = parseStatus(json, fallbackActive = cached.isActive, fallbackPro = cached.isPro)
-            saveStatus(context, status)
-            val msg = json.optString("message", "Restored")
-            onResult(json.optBoolean("ok", false), msg, status)
-        }
-    }
-
-    private fun parseStatus(
-        json: JSONObject,
-        fallbackActive: Boolean,
-        fallbackPro: Boolean
-    ): TrialStatus {
-        val isPro = json.optBoolean("is_pro", fallbackPro)
-        val ok = json.optBoolean("ok", json.has("status") || json.has("days_left"))
-        val rawStatus = json.optString("status", "").lowercase()
-        val daysLeft = if (isPro) {
-            9999
+        val updCode = prefs.getInt(KEY_UPDATE_CODE, 0)
+        val updUrl = prefs.getString(KEY_UPDATE_URL, "") ?: ""
+        val cachedUpdate = if (updCode > 0 && updUrl.isNotBlank()) {
+            UpdateInfo(
+                versionCode = updCode,
+                versionName = prefs.getString(KEY_UPDATE_NAME, "") ?: "",
+                apkUrl = updUrl,
+                notes = prefs.getString(KEY_UPDATE_NOTES, "") ?: "",
+                force = prefs.getBoolean(KEY_UPDATE_FORCE, false)
+            )
         } else {
-            json.optInt("days_left", if (ok && rawStatus.isEmpty()) 30 else 0)
-        }
-
-        val isActive = isPro || when {
-            rawStatus == "active" -> true
-            rawStatus == "expired" -> false
-            ok && daysLeft > 0 -> true
-            else -> fallbackActive
+            null
         }
 
         return TrialStatus(
+            ok = true,
             isActive = isActive,
-            daysLeft = if (isActive && daysLeft <= 0) 30 else daysLeft.coerceAtLeast(0),
-            refCode = json.optString("ref_code", ""),
-            usedRef = json.optBoolean("used_ref", false),
-            trialStarted = json.optBoolean("trial_started", true),
-            isPro = isPro
+            isPro = isPro,
+            trialStarted = trialStarted,
+            daysLeft = daysLeft,
+            deviceId = deviceId,
+            refCode = refCode,
+            usedRef = usedRef,
+            update = cachedUpdate
         )
     }
 
-    private fun request(
-        context: Context,
-        action: String,
-        code: String?,
-        cb: (Boolean, JSONObject?, String?) -> Unit
-    ) {
-        Thread {
-            try {
-                val cachedRef = getCachedStatus(context).refCode
-                val payload = JSONObject().apply {
-                    put("action", action)
-                    put("device_id", getDeviceId(context))
-                    if (cachedRef.isNotBlank()) put("ref_code", cachedRef.trim().uppercase())
-                    if (!code.isNullOrBlank()) put("code", code.trim().uppercase())
-                }
-                val conn = (URL(SCRIPT_URL).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    doOutput = true
-                    instanceFollowRedirects = true
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                }
-                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                cb(true, JSONObject(text), null)
-            } catch (e: Throwable) {
-                cb(false, null, e.message ?: "Connection failed")
-            }
-        }.start()
+    fun saveCachedStatus(context: Context, status: TrialStatus) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .putString(KEY_DEVICE_ID, status.deviceId)
+            .putBoolean(KEY_IS_ACTIVE, status.isActive || status.isPro)
+            .putBoolean(KEY_IS_PRO, status.isPro)
+            .putBoolean(KEY_TRIAL_STARTED, status.trialStarted)
+            .putInt(KEY_DAYS_LEFT, if (status.isPro) 9999 else status.daysLeft)
+            .putString(KEY_REF_CODE, status.refCode)
+            .putBoolean(KEY_USED_REF, status.usedRef)
+
+        val upd = status.update
+        if (upd != null && upd.versionCode > 0 && upd.apkUrl.isNotBlank()) {
+            editor
+                .putInt(KEY_UPDATE_CODE, upd.versionCode)
+                .putString(KEY_UPDATE_NAME, upd.versionName)
+                .putString(KEY_UPDATE_URL, upd.apkUrl)
+                .putString(KEY_UPDATE_NOTES, upd.notes)
+                .putBoolean(KEY_UPDATE_FORCE, upd.force)
+        }
+        editor.apply()
     }
-}
+
+    fun parseUpdateInfo(json: JSONObject): UpdateInfo? {
+        val obj = json.optJSONObject("update") ?: return null
+        val code = obj.optInt("version_code", 0)
+        val url = obj.optString("apk_url", "").trim()
+        if (code <= 0 || url.isEmpty()) return null
+        return UpdateInfo(
+            versionCode = code,
+            versionName = obj.optString("version_name", "").trim(),
+            apkUrl = url,
