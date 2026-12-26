@@ -1,79 +1,104 @@
 package com.ar.smartdownloader
 
 import android.content.Intent
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 
-@Composable
-fun TrialLockScreen(
-    status: TrialStatus,
-    onRefresh: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var codeInput by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf<String?>(null) }
+object TrialLockView {
+    fun build(activity: MainActivity, status: TrialStatus): View {
+        val ui = activity.ui
+        val p = activity.palette
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("30-Day Free Trial Khatam", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        Text("App jari rakhne ke liye apna code dost ke saath share karein. Jab woh install karke code dalega, aapko 7 din ka free access milega!")
-
-        Spacer(Modifier.height(20.dp))
-        Text("Aapka Referral Code: ${status.refCode}", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-
-        Button(onClick = {
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "AR Smart Downloader install karo aur mera referral code use karo: ${status.refCode}"
-                )
-            }
-            context.startActivity(Intent.createChooser(shareIntent, "Share with Friend"))
-        }) {
-            Text("Share to Friend")
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(p.bg)
+            setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(24))
         }
+
+        val title = TextView(activity).apply {
+            text = "30-Day Free Trial Khatam"
+            textSize = 22f
+            setTextColor(p.text)
+            gravity = Gravity.CENTER
+        }
+        root.addView(title, ui.lp(Ui.MATCH, Ui.WRAP))
+
+        val desc = TextView(activity).apply {
+            text = "\nApp jari rakhne ke liye apna referral code dost ke saath share karein. Jab woh naye device pe install karke aapka code dalega, aapko 7 din ka free access mil jayega!"
+            textSize = 14f
+            setTextColor(p.muted)
+            gravity = Gravity.CENTER
+        }
+        root.addView(desc, ui.lp(Ui.MATCH, Ui.WRAP))
+
+        val codeLabel = TextView(activity).apply {
+            text = "\nAapka Code: ${status.refCode}\n"
+            textSize = 18f
+            setTextColor(p.link)
+            gravity = Gravity.CENTER
+        }
+        root.addView(codeLabel, ui.lp(Ui.MATCH, Ui.WRAP))
+
+        val shareBtn = Button(activity).apply {
+            text = "Share to Friend"
+            setOnClickListener {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "AR Smart Downloader install karo aur mera referral code use karo: ${status.refCode}"
+                    )
+                }
+                activity.startActivity(Intent.createChooser(send, "Share with Friend"))
+            }
+        }
+        root.addView(shareBtn, ui.lp(Ui.MATCH, Ui.WRAP))
 
         if (!status.usedRef) {
-            Spacer(Modifier.height(24.dp))
-            OutlinedTextField(
-                value = codeInput,
-                onValueChange = { codeInput = it },
-                label = { Text("Dost ka Referral Code") },
-                singleLine = true
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = {
-                scope.launch {
-                    val (_, msg) = TrialManager.redeemReferral(context, codeInput)
-                    message = msg
-                    onRefresh()
+            val space = View(activity)
+            root.addView(space, ui.lp(Ui.MATCH, ui.dp(24)))
+
+            val input = EditText(activity).apply {
+                hint = "Dost ka referral code yahan likhein"
+                setTextColor(p.text)
+                setHintTextColor(p.muted)
+                isSingleLine = true
+            }
+            root.addView(input, ui.lp(Ui.MATCH, Ui.WRAP))
+
+            val applyBtn = Button(activity).apply {
+                text = "Apply Referral Code"
+                setOnClickListener {
+                    val code = input.text.toString().trim()
+                    if (code.isEmpty()) {
+                        activity.toast("Pehle code likhein.")
+                        return@setOnClickListener
+                    }
+                    TrialManager.redeemReferral(activity, code) { _, msg ->
+                        activity.runOnUiThread {
+                            activity.toast(msg)
+                            activity.verifyTrialStatus()
+                        }
+                    }
                 }
-            }) {
-                Text("Apply Code")
+            }
+            root.addView(applyBtn, ui.lp(Ui.MATCH, Ui.WRAP))
+        }
+
+        val refreshBtn = Button(activity).apply {
+            text = "Status Refresh Karein"
+            setOnClickListener {
+                activity.toast("Checking status...")
+                activity.verifyTrialStatus()
             }
         }
+        root.addView(refreshBtn, ui.lp(Ui.MATCH, Ui.WRAP))
 
-        message?.let {
-            Spacer(Modifier.height(12.dp))
-            Text(it)
-        }
-
-        Spacer(Modifier.height(16.dp))
-        TextButton(onClick = onRefresh) {
-            Text("Status Refresh Karein")
-        }
+        return root
     }
 }
