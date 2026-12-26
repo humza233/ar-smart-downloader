@@ -90,6 +90,21 @@ object Storage {
         return result.sortedByDescending { it.uri.lastPathSegment?.toLongOrNull() ?: 0L }
     }
 
+    /** File names already saved in Downloads/ARSmartDownloader/<sub>. */
+    fun namesIn(ctx: Context, sub: String): Set<String> {
+        val names = HashSet<String>()
+        ctx.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+            MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+            arrayOf(relPath(sub) + "%"),
+            null
+        )?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { names.add(it) }
+        }
+        return names
+    }
+
     fun exists(ctx: Context, uri: Uri): Boolean {
         return try {
             ctx.contentResolver.query(uri, arrayOf(MediaStore.Downloads._ID), null, null, null)

@@ -18,13 +18,13 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     private var showVideos = false
     private var files: List<StatusFile> = emptyList()
     private var loading = false
-    private val saved = HashSet<String>()
+    private val saved: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     override fun build(): View {
         val (scroll, body) = ui.page()
         body.addView(ui.header(tr("WhatsApp Status"), tr("Save statuses you have viewed.")))
-        body.addView(ui.segmented(listOf("WhatsApp", "Business"), if (Prefs.waBusiness) 1 else 0) {
-            Prefs.waBusiness = it == 1
+        body.addView(ui.segmented(listOf("WhatsApp", "Business"), if (Prefs.waBusiness(act)) 1 else 0) {
+            Prefs.setWaBusiness(act, it == 1)
             files = emptyList()
             render()
             reload()
@@ -62,7 +62,9 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
         loading = true
         Thread {
             val found = ArrayList<StatusFile>()
+            var alreadySaved: Set<String> = emptySet()
             try {
+                alreadySaved = Storage.namesIn(act, "WhatsApp")
                 val root = DocumentFile.fromTreeUri(act, Uri.parse(tree))
                 val children = root?.listFiles()
                 if (children != null) {
@@ -79,6 +81,8 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
             }
             act.runOnUiThread {
                 loading = false
+                saved.clear()
+                saved.addAll(alreadySaved)
                 if (tree != Prefs.whatsappTree(act)) {
                     reload()
                     return@runOnUiThread
@@ -144,17 +148,17 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
         Thumbs.loadMedia(act, f.uri, f.mime, th.image)
         th.frame.setOnClickListener { act.openFile(f.uri, f.mime) }
 
-        val done = saved.contains(f.uri.toString())
+        val done = saved.contains(f.name)
         val label = if (done) tr("Saved") else tr("Save")
         val button = ui.iconChip(label, R.drawable.ic_download) {
-            if (!saved.contains(f.uri.toString())) saveStatus(f)
+            if (!saved.contains(f.name)) saveStatus(f)
         }
         box.addView(button, ui.lp(Ui.MATCH, Ui.WRAP))
         return box
     }
 
     private fun saveAll(list: List<StatusFile>) {
-        val todo = list.filter { saved.add(it.uri.toString()) }
+        val todo = list.filter { saved.add(it.name) }
         if (todo.isEmpty()) return act.toast("Already saved.")
         act.toast("Saving...")
         Thread {
@@ -164,7 +168,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
                     Storage.copyUri(act, f.uri, f.name, f.mime, "WhatsApp")
                     ok++
                 } catch (e: Throwable) {
-                    saved.remove(f.uri.toString())
+                    saved.remove(f.name)
                 }
             }
             act.runOnUiThread {
@@ -178,7 +182,7 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
         Thread {
             try {
                 Storage.copyUri(act, f.uri, f.name, f.mime, "WhatsApp")
-                saved.add(f.uri.toString())
+                saved.add(f.name)
                 act.runOnUiThread {
                     act.toast("Saved to Downloads/ARSmartDownloader/WhatsApp")
                     render()

@@ -25,6 +25,9 @@ class DownloadTask(
     @Volatile var savedMime: String? = null
     @Volatile var pauseRequested = false
 
+    /** Set when the user removes the download from the list (so no result notification is shown). */
+    @Volatile var removed = false
+
     /** Progress value that was last written to the saved list (see DownloadQueue.persist). */
     @Volatile var persistedProgress = 0
 
@@ -86,6 +89,7 @@ object DownloadQueue {
 
     /** Removes one download from the list (and deletes its unfinished temp files). */
     fun remove(ctx: Context, task: DownloadTask) {
+        task.removed = true
         list.remove(task)
         val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
         java.io.File(base, task.tmpName()).deleteRecursively()

@@ -176,9 +176,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun extractLink(raw: String): String =
-        Regex("""https?://\S+""").find(raw)?.value
-            ?: raw.trim().takeUnless { it.startsWith("-") }
-            ?: ""
+        Regex("""https?://\S+""").find(raw)?.value?.takeIf { Links.isValid(it) } ?: ""
 
     private fun extractLinks(raw: String): List<String> =
         Regex("""https?://\S+""").findAll(raw).map { it.value }.distinct().toList()

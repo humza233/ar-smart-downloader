@@ -27,8 +27,6 @@ import androidx.core.view.WindowCompat
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        // Change this on every update so you can tell which APK is installed
-        const val APP_VERSION = "1.21"
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         const val TAB_HOME = 0
         const val TAB_DOWNLOADS = 1
@@ -275,6 +273,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Adds a download to the list and starts working on it. */
     fun enqueue(url: String, audio: Boolean, maxHeight: Int, title: String, thumb: String?): Boolean {
+        if (!Links.isValid(url)) {
+            toast("This is not a valid video link.")
+            return false
+        }
         if (!canDownloadNow()) {
             toast("\"Download on Wi-Fi only\" is on. Connect to Wi-Fi or turn it off in Settings.")
             return false
@@ -354,7 +356,7 @@ class MainActivity : AppCompatActivity() {
     fun pickWhatsAppFolder() {
         val initial = android.provider.DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents",
-            if (Prefs.waBusiness) "primary:Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses"
+            if (Prefs.waBusiness(this)) "primary:Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses"
             else "primary:Android/media/com.whatsapp/WhatsApp/Media/.Statuses"
         )
         treePicker.launch(initial)

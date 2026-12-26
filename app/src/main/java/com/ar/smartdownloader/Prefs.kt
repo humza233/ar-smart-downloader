@@ -19,9 +19,12 @@ object Prefs {
     fun wifiOnly(c: Context): Boolean = sp(c).getBoolean("wifi_only", false)
     fun setWifiOnly(c: Context, v: Boolean) = sp(c).edit().putBoolean("wifi_only", v).apply()
 
-    @Volatile var waBusiness = false
-    private fun waKey() = if (waBusiness) "wa_tree_b" else "wa_tree"
+    /** true = WhatsApp Business is selected on the WhatsApp Status page (remembered after restart). */
+    fun waBusiness(c: Context): Boolean = sp(c).getBoolean("wa_business", false)
+    fun setWaBusiness(c: Context, v: Boolean) = sp(c).edit().putBoolean("wa_business", v).apply()
 
-    fun whatsappTree(c: Context): String? = sp(c).getString(waKey(), null)
-    fun setWhatsappTree(c: Context, v: String?) = sp(c).edit().putString(waKey(), v).apply()
+    private fun waKey(c: Context) = if (waBusiness(c)) "wa_tree_b" else "wa_tree"
+
+    fun whatsappTree(c: Context): String? = sp(c).getString(waKey(c), null)
+    fun setWhatsappTree(c: Context, v: String?) = sp(c).edit().putString(waKey(c), v).apply()
 }

@@ -39,7 +39,12 @@ class DownloadService : Service() {
 
         /** Call after adding or resuming a download. */
         fun ensureRunning(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+            } catch (e: Exception) {
+                // Android refused to start the service (background limits). The download stays in the
+                // list and starts the next time the app is opened.
+            }
         }
 
         /** Stops one running download but keeps its partial file so it can continue later. */
@@ -65,10 +70,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // "Pause" button in the notification
         if (intent?.action == ACTION_PAUSE_ALL) {
-            for (t in DownloadQueue.tasks()) requestPause(t)
-            synchronized(lock) {
-                if (activeCount == 0) stopSelf()
-            }
+            pauseAll()
             return START_NOT_STICKY
         }
 
@@ -81,6 +83,23 @@ class DownloadService : Service() {
         )
         dispatch()
         return START_NOT_STICKY
+    }
+
+    // ---------- Pause all (notification button) ----------
+
+    /** Waiting downloads become paused too, so they do not start when a running one stops. */
+    private fun pauseAll() {
+        for (t in DownloadQueue.tasks()) {
+            if (t.state == TaskState.QUEUED) t.state = TaskState.PAUSED else requestPause(t)
+        }
+        DownloadQueue.persist(this)
+        DownloadQueue.changed()
+        synchronized(lock) {
+            if (activeCount == 0) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     // ---------- Starting downloads ----------
@@ -127,11 +146,12 @@ class DownloadService : Service() {
             }
         }
         synchronized(lock) { activeCount-- }
-        DownloadQueue.persist(this)
-        DownloadQueue.changed()
-
-        if (ok) notifyResult(task, true)
-        else if (task.state == TaskState.FAILED) notifyResult(task, false)
+        if (!task.removed) {
+            DownloadQueue.persist(this)
+            DownloadQueue.changed()
+            if (ok) notifyResult(task, true)
+            else if (task.state == TaskState.FAILED) notifyResult(task, false)
+        }
 
         dispatch()
     }
@@ -159,6 +179,8 @@ class DownloadService : Service() {
 
         val request = YoutubeDLRequest(task.url)
         request.addOption("--no-playlist")
+        request.addOption("--ignore-config")
+        request.addOption("--no-exec")
         request.addOption("-o", "${tmpDir.absolutePath}/%(title).80s.%(ext)s")
         if (task.audio) {
             request.addOption("-x")
@@ -212,9 +234,10 @@ class DownloadService : Service() {
         }
         task.message = ""
 
+        // Every finished media file is saved, whatever its type. Leftovers that are not the
+        // final file (partial downloads, format fragments, subtitles, info files) are skipped.
         val files = tmpDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in setOf("mp4", "mkv", "webm", "mov", "3gp", "flv", "ts",
-                "mp3", "m4a", "aac", "opus", "ogg", "wav", "jpg", "jpeg", "png", "webp", "gif") }
+            ?.filter { Links.isFinishedMedia(it) }
             ?: emptyList()
         if (files.isEmpty()) {
             tmpDir.deleteRecursively()

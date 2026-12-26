@@ -11,8 +11,9 @@ android {
         applicationId = "com.ar.smartdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.15"
+        // Every GitHub build gets a higher number, so a new APK always installs over the old one
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 22
+        versionName = "1.22"
 
         // Only arm64 (most modern phones) to keep the APK size small
         ndk {

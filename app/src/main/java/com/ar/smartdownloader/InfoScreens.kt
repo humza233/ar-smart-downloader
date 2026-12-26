@@ -40,7 +40,12 @@ object InfoScreens {
         val name = ui.tv("AR Smart Downloader", 18f, p.text, 2)
         name.gravity = Gravity.CENTER
         card.addView(name)
-        val version = ui.tv("Version ${MainActivity.APP_VERSION}", 13f, p.muted)
+        val versionName = try {
+            act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        val version = ui.tv("Version $versionName", 13f, p.muted)
         version.gravity = Gravity.CENTER
         card.addView(version)
         val about = ui.tv("Save videos you have the right to download and watch them offline.", 14f, p.muted)
