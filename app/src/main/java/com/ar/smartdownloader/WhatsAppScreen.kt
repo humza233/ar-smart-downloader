@@ -54,6 +54,13 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     override fun onShow() = reload()
 
     fun reload() {
+        if (!act.trialStatus.isActive) {
+            files = emptyList()
+            loading = false
+            if (isBuilt) render()
+            return
+        }
+
         val tree = Prefs.whatsappTree(act)
         if (tree == null || loading) {
             if (isBuilt) render()
@@ -83,6 +90,11 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
                 loading = false
                 saved.clear()
                 saved.addAll(alreadySaved)
+                if (!act.trialStatus.isActive) {
+                    files = emptyList()
+                    if (isBuilt) render()
+                    return@runOnUiThread
+                }
                 if (tree != Prefs.whatsappTree(act)) {
                     reload()
                     return@runOnUiThread
@@ -95,6 +107,26 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
 
     private fun render() {
         results.removeAllViews()
+
+        if (!act.trialStatus.isActive) {
+            val card = ui.card()
+            card.addView(ui.tv(tr("Trial expired"), 16f, p.text, 1))
+            card.addView(
+                ui.tv(
+                    "Free trial khatam ho gaya hai. WhatsApp Status dekhne aur save karne ke liye Full Version buy karein.",
+                    14f, p.muted
+                )
+            )
+            card.addView(
+                ui.primaryButton(tr("Buy Full Version")) {
+                    act.selectTab(MainActivity.TAB_SETTINGS)
+                },
+                ui.lp(Ui.MATCH, ui.dp(48))
+            )
+            results.addView(card)
+            return
+        }
+
         val tree = Prefs.whatsappTree(act)
 
         if (tree == null) {
@@ -158,6 +190,11 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun saveAll(list: List<StatusFile>) {
+        if (!act.trialStatus.isActive) {
+            render()
+            act.toast("Free trial khatam ho gaya hai.")
+            return
+        }
         val todo = list.filter { saved.add(it.name) }
         if (todo.isEmpty()) return act.toast("Already saved.")
         act.toast("Saving...")
@@ -179,6 +216,11 @@ class WhatsAppScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun saveStatus(f: StatusFile) {
+        if (!act.trialStatus.isActive) {
+            render()
+            act.toast("Free trial khatam ho gaya hai.")
+            return
+        }
         Thread {
             try {
                 Storage.copyUri(act, f.uri, f.name, f.mime, "WhatsApp")
