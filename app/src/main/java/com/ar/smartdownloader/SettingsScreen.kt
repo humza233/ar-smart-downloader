@@ -21,19 +21,15 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private lateinit var engineValue: TextView
     private lateinit var trialValue: TextView
     private lateinit var referralValue: TextView
+    private lateinit var buyValue: TextView
 
     override fun build(): View {
         val (scroll, body) = ui.page()
         body.addView(ui.header(tr("Settings"), tr("Make the app yours.")))
 
-        // Trial & Full Version
         val trialCard = ui.card(4)
         val s = act.trialStatus
-        trialValue = ui.tv(
-            if (s.isActive) "${s.daysLeft} days left" else "Expired (Locked)",
-            14f,
-            if (s.isActive) p.green else p.muted
-        )
+        trialValue = ui.tv(trialText(s), 14f, trialColor(s))
         trialCard.addView(ui.settingRow(tr("Free trial"), trialValue))
 
         val codeText = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
@@ -42,13 +38,18 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         refRow.setOnClickListener { shareOrRefreshReferral() }
         trialCard.addView(refRow)
 
-        val buyValue = ui.tv("03057095870", 14f, p.link)
+        buyValue = ui.tv(if (s.isPro) "Activated" else TrialManager.BUY_PHONE, 14f, if (s.isPro) p.green else p.link)
         val buyRow = ui.settingRow(tr("Buy Full Version"), buyValue)
-        buyRow.setOnClickListener { TrialUi.showBuyFullVersionDialog(act) }
+        buyRow.setOnClickListener {
+            if (act.trialStatus.isPro) {
+                act.toast("Full Version pehle se active hai.")
+            } else {
+                TrialUi.showBuyFullVersionDialog(act)
+            }
+        }
         trialCard.addView(buyRow)
         body.addView(trialCard)
 
-        // Appearance
         val appearance = ui.card()
         appearance.addView(ui.tv(tr("Appearance"), 15f, p.text, 1))
         val current = themeValues.indexOf(Prefs.themeMode(act)).coerceAtLeast(0)
@@ -77,7 +78,6 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         })
         body.addView(language)
 
-        // Download options
         val options = ui.card(4)
 
         qualityValue = ui.tv(qualityName(Prefs.defaultHeight(act)), 15f, p.link, 2)
@@ -101,7 +101,6 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         options.addView(engineRow)
         body.addView(options)
 
-        // About, Terms, Licenses
         val links = ui.card(4)
         links.addView(linkRow(tr("About")) { act.openSub(InfoScreens.about(act)) })
         links.addView(linkRow("Terms & Usage Policy") { act.openSub(InfoScreens.terms(act)) })
@@ -114,9 +113,22 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     override fun onShow() {
         if (!isBuilt) return
         val s = act.trialStatus
-        trialValue.text = if (s.isActive) "${s.daysLeft} days left" else "Expired (Locked)"
-        trialValue.setTextColor(if (s.isActive) p.green else p.muted)
+        trialValue.text = trialText(s)
+        trialValue.setTextColor(trialColor(s))
         referralValue.text = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
+        buyValue.text = if (s.isPro) "Activated" else TrialManager.BUY_PHONE
+        buyValue.setTextColor(if (s.isPro) p.green else p.link)
+    }
+
+    private fun trialText(s: TrialStatus): String = when {
+        s.isPro -> "Full Version (Pro)"
+        s.isActive -> "${s.daysLeft} days left"
+        else -> "Expired (Locked)"
+    }
+
+    private fun trialColor(s: TrialStatus): Int = when {
+        s.isPro || s.isActive -> p.green
+        else -> p.muted
     }
 
     private fun shareOrRefreshReferral() {
