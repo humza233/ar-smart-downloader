@@ -40,11 +40,14 @@ class MainActivity : AppCompatActivity() {
 
     private class NavItem(val icon: ImageView, val label: TextView, val fixedIconColor: Int?)
 
+    private lateinit var rootLayout: LinearLayout
     private lateinit var content: FrameLayout
+    private lateinit var navBar: View
     private lateinit var screens: List<Screen>
     private val nav = ArrayList<NavItem>()
     private var tab = TAB_HOME
     private var subScreenOpen = false
+    private var trialLocked = false
 
     // Folder picker for the WhatsApp statuses page
     private val treePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -52,7 +55,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun attachBaseContext(base: Context) {
-        // Apply the saved theme before the window is created (no flicker)
         val mode = when (Prefs.themeMode(base)) {
             1 -> AppCompatDelegate.MODE_NIGHT_NO
             2 -> AppCompatDelegate.MODE_NIGHT_YES
@@ -87,17 +89,21 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen(this)
         )
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(palette.bg)
+        rootLayout = LinearLayout(this)
+        rootLayout.orientation = LinearLayout.VERTICAL
+        rootLayout.setBackgroundColor(palette.bg)
         content = FrameLayout(this)
-        root.addView(content, ui.lp(Ui.MATCH, 0, weight = 1f))
-        root.addView(buildNav(), ui.lp(Ui.MATCH, Ui.WRAP))
-        setContentView(root)
+        navBar = buildNav()
+        rootLayout.addView(content, ui.lp(Ui.MATCH, 0, weight = 1f))
+        rootLayout.addView(navBar, ui.lp(Ui.MATCH, Ui.WRAP))
+        setContentView(rootLayout)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (subScreenOpen) {
+                if (trialLocked) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                } else if (subScreenOpen) {
                     closeSub()
                 } else if (tab != TAB_HOME) {
                     selectTab(TAB_HOME)
@@ -113,6 +119,50 @@ class MainActivity : AppCompatActivity() {
         selectTab(TAB_HOME)
         handleShare(intent)
         handleOpenDownloads(intent)
+
+        // Check 30-day free trial / referral status from Google Sheet
+        verifyTrialStatus()
+    }
+
+    fun verifyTrialStatus() {
+        // Pehle cached status apply karein (instant UI ke liye)
+        val cached = TrialManager.getCachedStatus(this)
+        if (!cached.isActive && cached.refCode.isNotEmpty()) {
+            showTrialLockScreen(cached)
+        }
+
+        // Phir server (Google Sheet) se live status fetch karein
+        TrialManager.checkTrial(this) { status ->
+            runOnUiThread {
+                if (status == null) {
+                    // Agar internet off hai aur cache bhi expired hai to lock rakhein
+                    if (!cached.isActive && cached.refCode.isNotEmpty()) {
+                        showTrialLockScreen(cached)
+                    }
+                    return@runOnUiThread
+                }
+
+                if (status.isActive) {
+                    unlockApp()
+                } else {
+                    showTrialLockScreen(status)
+                }
+            }
+        }
+    }
+
+    private fun showTrialLockScreen(status: TrialStatus) {
+        trialLocked = true
+        navBar.visibility = View.GONE
+        content.removeAllViews()
+        content.addView(TrialLockView.build(this, status))
+    }
+
+    private fun unlockApp() {
+        if (!trialLocked) return
+        trialLocked = false
+        navBar.visibility = View.VISIBLE
+        selectTab(tab)
     }
 
     // The app is already open and a link arrives through Share
@@ -184,6 +234,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun selectTab(index: Int) {
+        if (trialLocked) return
         subScreenOpen = false
         tab = index
         content.removeAllViews()
@@ -192,8 +243,8 @@ class MainActivity : AppCompatActivity() {
         paintNav()
     }
 
-    /** About, Terms and Licenses open on top of the Settings tab. */
     fun openSub(view: View) {
+        if (trialLocked) return
         subScreenOpen = true
         content.removeAllViews()
         content.addView(view)
@@ -203,8 +254,8 @@ class MainActivity : AppCompatActivity() {
         selectTab(TAB_SETTINGS)
     }
 
-    /** Opens the Downloads page on the tr("Active") list (a new download is running there). */
     fun openActiveDownloads() {
+        if (trialLocked) return
         (screens[TAB_DOWNLOADS] as DownloadsScreen).showActive()
         selectTab(TAB_DOWNLOADS)
     }
@@ -212,6 +263,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- Link from the Share menu ----------
 
     private fun handleShare(source: Intent?) {
+        if (trialLocked) return
         val shared = source ?: return
         if (shared.action != Intent.ACTION_SEND) return
         val text = shared.getStringExtra(Intent.EXTRA_TEXT) ?: return
@@ -219,13 +271,11 @@ class MainActivity : AppCompatActivity() {
 
         selectTab(TAB_HOME)
         (screens[TAB_HOME] as HomeScreen).setLink(link, true)
-
-        // Do not handle the same share again (for example after rotating the screen)
         setIntent(Intent())
     }
 
-    /** The download notification was tapped: show the Active downloads page. */
     private fun handleOpenDownloads(source: Intent?) {
+        if (trialLocked) return
         val i = source ?: return
         if (i.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) {
             i.removeExtra(EXTRA_OPEN_DOWNLOADS)
@@ -238,7 +288,6 @@ class MainActivity : AppCompatActivity() {
     private fun startEngine() {
         Thread {
             try {
-                // Every time the app opens the engine updates first; the Home page shows a message meanwhile
                 Engine.init(application) { msg ->
                     runOnUiThread { (screens[TAB_HOME] as HomeScreen).setEngineBanner(msg) }
                 }
@@ -271,8 +320,11 @@ class MainActivity : AppCompatActivity() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    /** Adds a download to the list and starts working on it. */
     fun enqueue(url: String, audio: Boolean, maxHeight: Int, title: String, thumb: String?): Boolean {
+        if (trialLocked) {
+            toast("Trial expired. Share with a friend to unlock 7 days.")
+            return false
+        }
         if (!Links.isValid(url)) {
             toast("This is not a valid video link.")
             return false
@@ -291,6 +343,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun resumeTask(task: DownloadTask) {
+        if (trialLocked) {
+            toast("Trial expired. Share with a friend to unlock 7 days.")
+            return
+        }
         if (!canDownloadNow()) {
             toast("\"Download on Wi-Fi only\" is on. Connect to Wi-Fi or turn it off in Settings.")
             return
@@ -314,7 +370,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Lets the user pick the Gallery (or any other player) to open a finished video. */
     fun openInGallery(uri: Uri, mime: String) {
         val view = Intent(Intent.ACTION_VIEW)
         view.setDataAndType(uri, mime)
@@ -328,7 +383,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Opens the share sheet (WhatsApp and others) for a finished download. */
     fun shareFile(uri: Uri, mime: String) {
         val send = Intent(Intent.ACTION_SEND)
         send.type = mime
