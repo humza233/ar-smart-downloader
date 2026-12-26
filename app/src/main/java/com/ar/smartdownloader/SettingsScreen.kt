@@ -42,7 +42,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         refRow.setOnClickListener { shareOrRefreshReferral() }
         trialCard.addView(refRow)
 
-        val buyValue = ui.tv("03127695870", 14f, p.link)
+        val buyValue = ui.tv("03057095870", 14f, p.link)
         val buyRow = ui.settingRow(tr("Buy Full Version"), buyValue)
         buyRow.setOnClickListener { TrialUi.showBuyFullVersionDialog(act) }
         trialCard.addView(buyRow)
