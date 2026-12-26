@@ -30,7 +30,7 @@ object TrialUi {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = ui.shape(p.cardBg, 18)
+            background = ui.shape(p.tile, 18)
             setPadding(pad, pad, pad, pad)
         }
 
