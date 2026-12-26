@@ -48,7 +48,7 @@ object TrialUi {
                     }
                 }
             }
-            .setNegativeButton("Band Karein") { d, _ ->
+            .setNegativeButton("Cancel") { d, _ ->
                 TrialManager.markFirstLaunchPopupShown(activity)
                 TrialManager.startTrialWithReferral(activity, null) { _, _, status ->
                     activity.runOnUiThread {
@@ -73,14 +73,14 @@ object TrialUi {
             .setPositiveButton("WhatsApp") { _, _ ->
                 activity.openUrl("https://wa.me/92${phone.removePrefix("0")}")
             }
-            .setNeutralButton("Call") { _, _ ->
+           /* .setNeutralButton("Call") { _, _ ->
                 activity.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
             }
             .setNegativeButton("Copy Number") { _, _ ->
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("Phone", phone))
                 activity.toast("Number copied: $phone")
-            }
+            } */
             .show()
     }
 }
