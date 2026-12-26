@@ -26,9 +26,21 @@ object TrialManager {
         ) ?: "unknown-device"
     }
 
-    fun isFirstLaunchPopupShown(context: Context): Boolean {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getBoolean("first_popup_done", false)
+    fun shouldShowFirstLaunchPopup(context: Context): Boolean {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (p.getBoolean("first_popup_done", false)) return false
+
+        // App update par popup dubara na aaye (sirf fresh install par)
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val isFreshInstall = info.firstInstallTime == info.lastUpdateTime
+            if (!isFreshInstall) {
+                markFirstLaunchPopupShown(context)
+            }
+            isFreshInstall
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun markFirstLaunchPopupShown(context: Context) {
