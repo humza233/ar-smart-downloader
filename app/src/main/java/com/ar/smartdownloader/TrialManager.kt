@@ -10,12 +10,14 @@ data class TrialStatus(
     val isActive: Boolean,
     val daysLeft: Int,
     val refCode: String,
-    val usedRef: Boolean
+    val usedRef: Boolean,
+    val trialStarted: Boolean
 )
 
 object TrialManager {
     private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
     private const val PREF_NAME = "trial_prefs"
+    const val BUY_PHONE = "03127695870"
 
     fun getDeviceId(context: Context): String {
         return Settings.Secure.getString(
@@ -24,68 +26,122 @@ object TrialManager {
         ) ?: "unknown-device"
     }
 
+    fun isFirstLaunchPopupShown(context: Context): Boolean {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean("first_popup_done", false)
+    }
+
+    fun markFirstLaunchPopupShown(context: Context) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean("first_popup_done", true).apply()
+    }
+
     fun getCachedStatus(context: Context): TrialStatus {
         val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return TrialStatus(
             isActive = p.getBoolean("is_active", true),
             daysLeft = p.getInt("days_left", 30),
             refCode = p.getString("ref_code", "") ?: "",
-            usedRef = p.getBoolean("used_ref", false)
+            usedRef = p.getBoolean("used_ref", false),
+            trialStarted = p.getBoolean("trial_started", false)
         )
     }
 
+    private fun saveStatus(context: Context, status: TrialStatus) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("is_active", status.isActive)
+            .putInt("days_left", status.daysLeft)
+            .putString("ref_code", status.refCode)
+            .putBoolean("used_ref", status.usedRef)
+            .putBoolean("trial_started", status.trialStarted)
+            .apply()
+    }
+
     fun checkTrial(context: Context, onResult: (TrialStatus?) -> Unit) {
-        Thread {
-            try {
-                val payload = JSONObject().apply {
-                    put("action", "check")
-                    put("device_id", getDeviceId(context))
-                }
-                val json = JSONObject(postJson(payload))
-                val status = TrialStatus(
-                    isActive = json.optString("status") == "active",
-                    daysLeft = json.optInt("days_left", 0),
-                    refCode = json.optString("ref_code", ""),
-                    usedRef = json.optBoolean("used_ref", false)
-                )
-                context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-                    .putBoolean("is_active", status.isActive)
-                    .putInt("days_left", status.daysLeft)
-                    .putString("ref_code", status.refCode)
-                    .putBoolean("used_ref", status.usedRef)
-                    .apply()
-                onResult(status)
-            } catch (e: Throwable) {
+        request(context, "check", null) { ok, json, err ->
+            if (!ok || json == null) {
                 onResult(null)
+                return@request
             }
-        }.start()
+            val status = parseStatus(json, fallbackActive = true)
+            saveStatus(context, status)
+            onResult(status)
+        }
     }
 
-    fun redeemReferral(context: Context, code: String, onResult: (Boolean, String) -> Unit) {
+    /** First install par friend code ke saath ya bina code ke trial start/activate karne ke liye */
+    fun startTrialWithReferral(
+        context: Context,
+        friendCode: String?,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        request(context, "start_trial", friendCode) { ok, json, err ->
+            if (!ok || json == null) {
+                onResult(false, err ?: "Network error", null)
+                return@request
+            }
+            val status = parseStatus(json, fallbackActive = true)
+            saveStatus(context, status)
+            val msg = json.optString("message", if (ok) "Trial started!" else "Failed")
+            onResult(json.optBoolean("ok", ok), msg, status)
+        }
+    }
+
+    fun redeemReferral(
+        context: Context,
+        code: String,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        request(context, "redeem", code) { ok, json, err ->
+            if (!ok || json == null) {
+                onResult(false, err ?: "Network error", null)
+                return@request
+            }
+            val status = parseStatus(json, fallbackActive = getCachedStatus(context).isActive)
+            saveStatus(context, status)
+            val msg = json.optString("message", "Updated")
+            onResult(json.optBoolean("ok", false), msg, status)
+        }
+    }
+
+    private fun parseStatus(json: JSONObject, fallbackActive: Boolean): TrialStatus {
+        val statusStr = json.optString("status", if (fallbackActive) "active" else "expired")
+        return TrialStatus(
+            isActive = statusStr == "active",
+            daysLeft = json.optInt("days_left", 30),
+            refCode = json.optString("ref_code", ""),
+            usedRef = json.optBoolean("used_ref", false),
+            trialStarted = json.optBoolean("trial_started", true)
+        )
+    }
+
+    private fun request(
+        context: Context,
+        action: String,
+        code: String?,
+        cb: (Boolean, JSONObject?, String?) -> Unit
+    ) {
         Thread {
             try {
                 val payload = JSONObject().apply {
-                    put("action", "redeem")
+                    put("action", action)
                     put("device_id", getDeviceId(context))
-                    put("code", code.trim().uppercase())
+                    if (!code.isNullOrBlank()) put("code", code.trim().uppercase())
                 }
-                val json = JSONObject(postJson(payload))
-                onResult(json.optBoolean("ok", false), json.optString("message", "Error"))
+                val conn = (URL(SCRIPT_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                    instanceFollowRedirects = true
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                cb(true, JSONObject(text), null)
             } catch (e: Throwable) {
-                onResult(false, "Network error: ${e.message}")
+                cb(false, null, e.message ?: "Connection failed")
             }
         }.start()
-    }
-
-    private fun postJson(body: JSONObject): String {
-        val conn = (URL(SCRIPT_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            doOutput = true
-            connectTimeout = 10000
-            readTimeout = 10000
-        }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        return conn.inputStream.bufferedReader().use { it.readText() }
     }
 }
