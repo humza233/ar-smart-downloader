@@ -40,7 +40,7 @@ data class TrialStatus(
 object TrialManager {
 
     // Apne live Apps Script Web App (/exec) URL se replace karein
-    const val SCRIPT_URL = "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec"
+    const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
 
     const val WHATSAPP_NUMBER = "03057095870"
     const val PRO_PRICE_LABEL = "250/- Only Once"
