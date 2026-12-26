@@ -25,14 +25,14 @@ data class UpdateInfo(
 )
 
 data class TrialStatus(
-    val ok: Boolean,
-    val isActive: Boolean,
-    val isPro: Boolean,
-    val trialStarted: Boolean,
-    val daysLeft: Int,
-    val deviceId: String,
-    val refCode: String,
-    val usedRef: Boolean,
+    val ok: Boolean = true,
+    val isActive: Boolean = true,
+    val isPro: Boolean = false,
+    val trialStarted: Boolean = false,
+    val daysLeft: Int = 30,
+    val deviceId: String = "",
+    val refCode: String = "",
+    val usedRef: Boolean = false,
     val message: String = "",
     val update: UpdateInfo? = null
 )
@@ -40,16 +40,21 @@ data class TrialStatus(
 object TrialManager {
 
     // Apne live Apps Script Web App (/exec) URL se replace karein
-    const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
+    const val SCRIPT_URL = "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec"
 
     const val WHATSAPP_NUMBER = "03057095870"
     const val PRO_PRICE_LABEL = "250/- Only Once"
+
+    // Purani screens/dialogs ke sath compatibility aliases
+    const val BUY_WHATSAPP = WHATSAPP_NUMBER
+    const val BUY_PRICE_LABEL = PRO_PRICE_LABEL
 
     private const val PREFS_NAME = "trial_prefs"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_IS_ACTIVE = "is_active"
     private const val KEY_IS_PRO = "is_pro"
     private const val KEY_TRIAL_STARTED = "trial_started"
+    private const val KEY_POPUP_SHOWN = "first_launch_popup_shown"
     private const val KEY_DAYS_LEFT = "days_left"
     private const val KEY_REF_CODE = "ref_code"
     private const val KEY_USED_REF = "used_ref"
@@ -77,13 +82,24 @@ object TrialManager {
         return finalId
     }
 
+    fun shouldShowFirstLaunchPopup(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val status = getCachedStatus(context)
+        return !prefs.getBoolean(KEY_POPUP_SHOWN, false) && !status.trialStarted && !status.isPro
+    }
+
+    fun markFirstLaunchPopupShown(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_POPUP_SHOWN, true).apply()
+    }
+
     fun getCachedStatus(context: Context): TrialStatus {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val deviceId = getDeviceId(context)
         val isPro = prefs.getBoolean(KEY_IS_PRO, false)
-        val isActive = isPro || prefs.getBoolean(KEY_IS_ACTIVE, false)
+        val isActive = isPro || prefs.getBoolean(KEY_IS_ACTIVE, true)
         val trialStarted = prefs.getBoolean(KEY_TRIAL_STARTED, false)
-        val daysLeft = if (isPro) 9999 else prefs.getInt(KEY_DAYS_LEFT, 0)
+        val daysLeft = if (isPro) 9999 else prefs.getInt(KEY_DAYS_LEFT, 30)
         val refCode = prefs.getString(KEY_REF_CODE, "") ?: ""
         val usedRef = prefs.getBoolean(KEY_USED_REF, false)
 
@@ -146,3 +162,141 @@ object TrialManager {
             versionCode = code,
             versionName = obj.optString("version_name", "").trim(),
             apkUrl = url,
+            notes = obj.optString("notes", "").trim(),
+            force = obj.optBoolean("force", false)
+        )
+    }
+
+    fun checkTrial(context: Context, onResult: (TrialStatus?) -> Unit) {
+        val deviceId = getDeviceId(context)
+        sendRequest(context, "check", deviceId, "", "", onResult)
+    }
+
+    fun startTrial(context: Context, friendCode: String, onResult: (TrialStatus?) -> Unit) {
+        val deviceId = getDeviceId(context)
+        sendRequest(context, "start_trial", deviceId, friendCode.trim().uppercase(), "", onResult)
+    }
+
+    fun startTrialWithReferral(context: Context, friendCode: String, onResult: (TrialStatus?) -> Unit) {
+        startTrial(context, friendCode, onResult)
+    }
+
+    fun redeemReferral(context: Context, code: String, onResult: (TrialStatus?) -> Unit) {
+        val deviceId = getDeviceId(context)
+        sendRequest(context, "redeem", deviceId, code.trim().uppercase(), "", onResult)
+    }
+
+    fun restoreReferral(context: Context, refCode: String, onResult: (TrialStatus?) -> Unit) {
+        val deviceId = getDeviceId(context)
+        val normalized = refCode.trim().uppercase()
+        sendRequest(context, "restore", deviceId, normalized, normalized, onResult)
+    }
+
+    fun openWhatsAppPurchase(activity: Activity, status: TrialStatus) {
+        val digits = WHATSAPP_NUMBER.replace(Regex("[^0-9]"), "")
+        val intlNumber = if (digits.startsWith("0")) "92${digits.drop(1)}" else digits
+        val text = "Hello, I want to upgrade to AR Smart Downloader Pro ($PRO_PRICE_LABEL).\n" +
+            "Device ID: ${status.deviceId}\n" +
+            "Referral Code: ${status.refCode.ifBlank { "N/A" }}"
+        val encoded = URLEncoder.encode(text, "UTF-8")
+        val uri = Uri.parse("https://wa.me/$intlNumber?text=$encoded")
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun sendRequest(
+        context: Context,
+        action: String,
+        deviceId: String,
+        code: String,
+        refCode: String,
+        onResult: (TrialStatus?) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        executor.execute {
+            val result = try {
+                val payload = JSONObject().apply {
+                    put("action", action)
+                    put("device_id", deviceId)
+                    put("code", code)
+                    put("ref_code", refCode)
+                }.toString()
+
+                val responseText = postJson(SCRIPT_URL, payload)
+                val json = JSONObject(responseText)
+                val ok = json.optBoolean("ok", false)
+                val isPro = json.optBoolean("is_pro", false)
+                val statusStr = json.optString("status", "expired")
+                val trialStarted = json.optBoolean("trial_started", false)
+                val daysLeft = json.optInt("days_left", 0)
+                val respDeviceId = json.optString("device_id", deviceId).ifBlank { deviceId }
+                val respRefCode = json.optString("ref_code", "").trim().uppercase()
+                val usedRef = json.optBoolean("used_ref", false)
+                val message = json.optString("message", "")
+                val updateInfo = parseUpdateInfo(json)
+
+                val isActive = isPro || statusStr.equals("active", ignoreCase = true) || daysLeft > 0
+                val parsed = TrialStatus(
+                    ok = ok,
+                    isActive = isActive,
+                    isPro = isPro,
+                    trialStarted = trialStarted,
+                    daysLeft = if (isPro) 9999 else daysLeft,
+                    deviceId = respDeviceId,
+                    refCode = respRefCode,
+                    usedRef = usedRef,
+                    message = message,
+                    update = updateInfo
+                )
+
+                if (ok || isPro) {
+                    saveCachedStatus(appContext, parsed)
+                }
+                parsed
+            } catch (_: Throwable) {
+                null
+            }
+
+            mainHandler.post { onResult(result) }
+        }
+    }
+
+    private fun postJson(urlStr: String, body: String): String {
+        var currentUrl = urlStr
+        var redirects = 0
+        while (redirects < 5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 15000
+                doOutput = true
+                instanceFollowRedirects = false
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body)
+                    writer.flush()
+                }
+
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: break
+                    currentUrl = location
+                    redirects++
+                    continue
+                }
+
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
+                return reader.use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects")
+    }
+}
