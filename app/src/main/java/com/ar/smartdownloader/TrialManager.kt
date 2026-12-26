@@ -16,7 +16,7 @@ data class TrialStatus(
 )
 
 object TrialManager {
-    private const val SCRIPT_URL = "https://script.google.com/macros/library/d/19rYZpoUOJkuZHOktOd6oJuMFgdLHZwphm_AsFT1K_YxIkTlNxflX_GnQ/5"
+    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
     private const val PREF_NAME = "trial_prefs"
     const val BUY_WHATSAPP = "03057095870"
     const val BUY_PRICE_LABEL = "Buy Full Version in Just 250/-Only Once"
