@@ -1,5 +1,6 @@
 package com.ar.smartdownloader
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
@@ -18,10 +19,34 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private lateinit var qualityValue: TextView
     private lateinit var engineValue: TextView
+    private lateinit var trialValue: TextView
+    private lateinit var referralValue: TextView
 
     override fun build(): View {
         val (scroll, body) = ui.page()
         body.addView(ui.header(tr("Settings"), tr("Make the app yours.")))
+
+        // Trial & Full Version
+        val trialCard = ui.card(4)
+        val s = act.trialStatus
+        trialValue = ui.tv(
+            if (s.isActive) "${s.daysLeft} days left" else "Expired (Locked)",
+            14f,
+            if (s.isActive) p.green else p.muted
+        )
+        trialCard.addView(ui.settingRow(tr("Free trial"), trialValue))
+
+        val codeText = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
+        referralValue = ui.tv(codeText, 14f, p.link)
+        val refRow = ui.settingRow(tr("Referral code"), referralValue)
+        refRow.setOnClickListener { shareOrRefreshReferral() }
+        trialCard.addView(refRow)
+
+        val buyValue = ui.tv("03127695870", 14f, p.link)
+        val buyRow = ui.settingRow(tr("Buy Full Version"), buyValue)
+        buyRow.setOnClickListener { TrialUi.showBuyFullVersionDialog(act) }
+        trialCard.addView(buyRow)
+        body.addView(trialCard)
 
         // Appearance
         val appearance = ui.card()
@@ -84,6 +109,31 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         body.addView(links)
 
         return scroll
+    }
+
+    override fun onShow() {
+        if (!isBuilt) return
+        val s = act.trialStatus
+        trialValue.text = if (s.isActive) "${s.daysLeft} days left" else "Expired (Locked)"
+        trialValue.setTextColor(if (s.isActive) p.green else p.muted)
+        referralValue.text = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
+    }
+
+    private fun shareOrRefreshReferral() {
+        val code = act.trialStatus.refCode
+        if (code.isEmpty()) {
+            act.toast("Refreshing trial status...")
+            act.verifyTrialStatus()
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "AR Smart Downloader install karo aur mera referral code use karo: $code"
+            )
+        }
+        act.startActivity(Intent.createChooser(send, "Share Referral Code"))
     }
 
     private fun linkRow(label: String, onClick: () -> Unit): View {
