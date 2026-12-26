@@ -181,15 +181,57 @@ object TrialManager {
         startTrial(context, friendCode, onResult)
     }
 
+    fun startTrialWithReferral(
+        context: Context,
+        friendCode: String?,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        startTrial(context, friendCode.orEmpty()) { status ->
+            if (status == null) {
+                onResult(false, "Network error. Please try again.", null)
+            } else {
+                onResult(status.ok, status.message, status)
+            }
+        }
+    }
+
     fun redeemReferral(context: Context, code: String, onResult: (TrialStatus?) -> Unit) {
         val deviceId = getDeviceId(context)
         sendRequest(context, "redeem", deviceId, code.trim().uppercase(), "", onResult)
+    }
+
+    fun redeemReferral(
+        context: Context,
+        code: String?,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        redeemReferral(context, code.orEmpty()) { status ->
+            if (status == null) {
+                onResult(false, "Network error. Please try again.", null)
+            } else {
+                onResult(status.ok, status.message, status)
+            }
+        }
     }
 
     fun restoreReferral(context: Context, refCode: String, onResult: (TrialStatus?) -> Unit) {
         val deviceId = getDeviceId(context)
         val normalized = refCode.trim().uppercase()
         sendRequest(context, "restore", deviceId, normalized, normalized, onResult)
+    }
+
+    fun restoreReferral(
+        context: Context,
+        refCode: String?,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        restoreReferral(context, refCode.orEmpty()) { status ->
+            if (status == null) {
+                onResult(false, "Network error. Please try again.", null)
+            } else {
+                onResult(status.ok, status.message, status)
+            }
+        }
     }
 
     fun openWhatsAppPurchase(activity: Activity, status: TrialStatus) {
@@ -277,26 +319,4 @@ object TrialManager {
             }
 
             try {
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(body)
-                    writer.flush()
-                }
-
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val location = conn.getHeaderField("Location") ?: break
-                    currentUrl = location
-                    redirects++
-                    continue
-                }
-
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-                return reader.use { it.readText() }
-            } finally {
-                conn.disconnect()
-            }
-        }
-        throw IllegalStateException("Too many redirects")
-    }
-}
+                OutputStream
