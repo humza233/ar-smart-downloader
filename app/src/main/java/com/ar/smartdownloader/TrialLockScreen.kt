@@ -79,12 +79,14 @@ object TrialLockView {
                         activity.toast("Pehle code likhein.")
                         return@setOnClickListener
                     }
-                    TrialManager.redeemReferral(activity, code) { _, msg ->
-                        activity.runOnUiThread {
-                            activity.toast(msg)
-                            activity.verifyTrialStatus()
-                        }
-                    }
+                    TrialManager.redeemReferral(context, codeInput) { ok, msg, status ->
+    // Agar MainActivity / UI thread pe update karna ho:
+    if (status != null) {
+        // e.g. activity.onTrialStatusUpdated(status)
+    }
+    message = msg
+    onRefresh()
+}
                 }
             }
             root.addView(applyBtn, ui.lp(Ui.MATCH, Ui.WRAP))
