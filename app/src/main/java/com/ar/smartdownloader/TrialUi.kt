@@ -22,7 +22,7 @@ object TrialUi {
         }
 
         val info = TextView(activity).apply {
-            text = "Dost ka referral code ho to enter karein (uske trial days start/extend honge). Agar nahi hai to Band Karein dabayein."
+            text = "Enter Your Friend referral code. Dn't Have! Press Cancel."
             textSize = 14f
             setTextColor(activity.palette.muted)
         }
