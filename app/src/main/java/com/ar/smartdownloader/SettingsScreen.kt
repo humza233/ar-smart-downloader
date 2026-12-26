@@ -1,9 +1,13 @@
 package com.ar.smartdownloader
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -32,19 +36,23 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         trialValue = ui.tv(trialText(s), 14f, trialColor(s))
         trialCard.addView(ui.settingRow(tr("Free trial"), trialValue))
 
-        val codeText = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
+        val codeText = if (s.refCode.isNotEmpty()) s.refCode else "Tap to refresh"
         referralValue = ui.tv(codeText, 14f, p.link)
         val refRow = ui.settingRow(tr("Referral code"), referralValue)
-        refRow.setOnClickListener { shareOrRefreshReferral() }
+        refRow.setOnClickListener { showReferralActions() }
         trialCard.addView(refRow)
 
-        buyValue = ui.tv(if (s.isPro) "Activated" else TrialManager.BUY_PHONE, 14f, if (s.isPro) p.green else p.link)
-        val buyRow = ui.settingRow(tr("Buy Full Version"), buyValue)
+        val restoreRow = ui.settingRow(tr("Restore referral code"), ui.tv(tr("New device"), 14f, p.muted))
+        restoreRow.setOnClickListener { showRestoreDialog() }
+        trialCard.addView(restoreRow)
+
+        buyValue = ui.tv(if (s.isPro) tr("Activated") else tr("WhatsApp"), 14f, if (s.isPro) p.green else p.link)
+        val buyRow = ui.settingRow(tr(TrialManager.BUY_PRICE_LABEL), buyValue)
         buyRow.setOnClickListener {
             if (act.trialStatus.isPro) {
-                act.toast("Full Version pehle se active hai.")
+                act.toast("Full Version is already active.")
             } else {
-                TrialUi.showBuyFullVersionDialog(act)
+                TrialUi.openWhatsAppPurchase(act)
             }
         }
         trialCard.addView(buyRow)
@@ -115,8 +123,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         val s = act.trialStatus
         trialValue.text = trialText(s)
         trialValue.setTextColor(trialColor(s))
-        referralValue.text = if (s.refCode.isNotEmpty()) "${s.refCode} (Share)" else "Tap to refresh"
-        buyValue.text = if (s.isPro) "Activated" else TrialManager.BUY_PHONE
+        referralValue.text = if (s.refCode.isNotEmpty()) s.refCode else "Tap to refresh"
+        buyValue.text = if (s.isPro) tr("Activated") else tr("WhatsApp")
         buyValue.setTextColor(if (s.isPro) p.green else p.link)
     }
 
@@ -131,21 +139,60 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         else -> p.muted
     }
 
-    private fun shareOrRefreshReferral() {
+    private fun showReferralActions() {
         val code = act.trialStatus.refCode
         if (code.isEmpty()) {
             act.toast("Refreshing trial status...")
             act.verifyTrialStatus()
             return
         }
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(
-                Intent.EXTRA_TEXT,
-                "AR Smart Downloader install karo aur mera referral code use karo: $code"
-            )
+
+        AlertDialog.Builder(act)
+            .setTitle("Referral Code: $code")
+            .setMessage("Save your referral code to restore access on a new phone (one device per code).")
+            .setPositiveButton("Copy") { _, _ ->
+                val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Referral Code", code))
+                act.toast("Copied: $code")
+            }
+            .setNeutralButton("Share") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "Install AR Smart Downloader and use my referral code: $code"
+                    )
+                }
+                act.startActivity(Intent.createChooser(send, "Share Referral Code"))
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showRestoreDialog() {
+        val input = EditText(act).apply {
+            hint = "Enter your referral code"
+            isSingleLine = true
         }
-        act.startActivity(Intent.createChooser(send, "Share Referral Code"))
+        AlertDialog.Builder(act)
+            .setTitle("Restore Referral Code")
+            .setMessage("Each referral code is allowed on one device only.")
+            .setView(input)
+            .setPositiveButton("Restore") { _, _ ->
+                val code = input.text.toString().trim()
+                if (code.isEmpty()) {
+                    act.toast("Please enter a referral code.")
+                    return@setPositiveButton
+                }
+                TrialManager.restoreReferral(act, code) { ok, msg, status ->
+                    act.runOnUiThread {
+                        act.toast(msg)
+                        if (ok && status != null) act.onTrialStatusUpdated(status)
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun linkRow(label: String, onClick: () -> Unit): View {
