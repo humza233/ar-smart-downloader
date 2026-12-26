@@ -15,7 +15,7 @@ data class TrialStatus(
 )
 
 object TrialManager {
-    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
+    private const val SCRIPT_URL = "YAHAN_APNA_GOOGLE_SCRIPT_WEB_APP_URL_DALEN"
     private const val PREF_NAME = "trial_prefs"
     const val BUY_PHONE = "03127695870"
 
@@ -58,7 +58,7 @@ object TrialManager {
     }
 
     fun checkTrial(context: Context, onResult: (TrialStatus?) -> Unit) {
-        request(context, "check", null) { ok, json, err ->
+        request(context, "check", null) { ok, json, _ ->
             if (!ok || json == null) {
                 onResult(null)
                 return@request
@@ -69,7 +69,6 @@ object TrialManager {
         }
     }
 
-    /** First install par friend code ke saath ya bina code ke trial start/activate karne ke liye */
     fun startTrialWithReferral(
         context: Context,
         friendCode: String?,
