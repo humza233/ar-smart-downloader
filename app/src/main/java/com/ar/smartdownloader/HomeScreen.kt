@@ -51,7 +51,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     override fun build(): View {
         val (scroll, body) = ui.page()
 
-        // Logo + title
         val head = ui.hbox(12)
         head.addView(ui.logo(46))
         val titles = ui.vbox(2)
@@ -60,23 +59,21 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         head.addView(titles, ui.lp(0, Ui.WRAP, weight = 1f))
         body.addView(head)
 
-        // Shown while the download engine starts and updates (every time the app opens)
         engineBanner = ui.tv(tr("Starting the download engine..."), 14f, p.link, 1)
         engineBanner.background = ui.shape(p.segBg, 12)
         engineBanner.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         engineBanner.visibility = if (Engine.ready) View.GONE else View.VISIBLE
         body.addView(engineBanner)
 
-        // Link card
         val card = ui.card()
 
-        // Remaining trial + Buy Full Version right above "Video link"
+        // Remaining trial + Buy Full Version (opens Settings page directly)
         val trialRow = ui.hbox(8)
         trialRow.gravity = Gravity.CENTER_VERTICAL
         trialLabel = ui.tv("", 13f, p.link, 1)
         trialRow.addView(trialLabel, ui.lp(0, Ui.WRAP, weight = 1f))
         val buyBtn = ui.outlineButton(tr("Buy Full Version")) {
-            TrialUi.showBuyFullVersionDialog(act)
+            act.selectTab(MainActivity.TAB_SETTINGS)
         }
         trialRow.addView(buyBtn, ui.lp(Ui.WRAP, ui.dp(34)))
         card.addView(trialRow)
@@ -111,7 +108,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         card.addView(inputRow)
         body.addView(card)
 
-        // Quality chips
         val scrollChips = HorizontalScrollView(act)
         scrollChips.isHorizontalScrollBarEnabled = false
         chipRow = ui.hbox(8)
@@ -119,32 +115,27 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         body.addView(scrollChips)
         renderChips()
 
-        // Download button
         body.addView(ui.primaryButton(tr("Download")) { onDownload() }, ui.lp(Ui.MATCH, ui.dp(52)))
 
-        // Inline lock message right near the Download button (app itself stays unlocked)
         trialLockNotice = ui.tv("", 13f, p.text, 4)
         trialLockNotice.background = ui.shape(p.segBg, 12)
         trialLockNotice.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         trialLockNotice.visibility = View.GONE
-        trialLockNotice.setOnClickListener { TrialUi.showBuyFullVersionDialog(act) }
+        trialLockNotice.setOnClickListener { act.selectTab(MainActivity.TAB_SETTINGS) }
         body.addView(trialLockNotice)
 
         refreshTrialBanner()
 
-        // How many downloads are running right now
         runningLabel = ui.tv("", 14f, p.muted, 1)
         runningLabel.gravity = Gravity.CENTER
         body.addView(runningLabel)
         updateRunning()
 
-        // Big message (tr("Checking the link...")) shown where the preview card will appear
         status = ui.tv("", 20f, p.text, 1)
         status.visibility = View.GONE
         status.setPadding(0, ui.dp(8), 0, ui.dp(8))
         body.addView(status)
 
-        // Preview card: stays hidden until the video details are known
         val preview = ui.card()
         previewCard = preview
         preview.visibility = View.GONE
@@ -174,20 +165,16 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             trialLabel.text = "Trial expired · Downloads locked"
             trialLabel.setTextColor(p.muted)
             val codePart = if (s.refCode.isNotEmpty()) " Aapka code: ${s.refCode}." else ""
-            trialLockNotice.text = "Download locked: Free trial khatam ho gaya.$codePart Full version ke liye ${TrialManager.BUY_PHONE} par contact karein."
+            trialLockNotice.text = "Download locked: Free trial khatam ho gaya.$codePart Settings se Buy Full Version karein (${TrialManager.BUY_PHONE})."
             trialLockNotice.visibility = View.VISIBLE
         }
     }
-
-    // ---------- Engine start-up message ----------
 
     fun setEngineBanner(message: String) {
         if (!isBuilt) return
         engineBanner.text = message
         engineBanner.visibility = View.VISIBLE
     }
-
-    // ---------- How many downloads run ----------
 
     override fun onShow() {
         refreshTrialBanner()
@@ -209,8 +196,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         if (Lang.urdu && running + waiting > 0) runningLabel.text = "ڈاؤن لوڈ جاری: $running · قطار میں: $waiting"
         runningLabel.setTextColor(if (running > 0) p.green else p.muted)
     }
-
-    // ---------- Link input ----------
 
     fun setLink(link: String, check: Boolean) {
         input.setText(link)
@@ -273,8 +258,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         if (message.isNotEmpty()) previewCard.visibility = View.GONE
     }
-
-    // ---------- Checking a link ----------
 
     fun onEngineReady() {
         if (!isBuilt) return
@@ -366,8 +349,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         previewMeta.text = parts.joinToString(" · ")
     }
 
-    // ---------- Quality chips ----------
-
     private fun pickDefault(): Int {
         val wanted = Prefs.defaultHeight(act)
         val index = options.indexOfFirst { !it.audio && it.height == wanted }
@@ -385,8 +366,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             chipRow.addView(chip, ui.lp(Ui.WRAP, ui.dp(44)))
         }
     }
-
-    // ---------- Download ----------
 
     private fun onDownload() {
         if (!act.trialStatus.isActive) {
