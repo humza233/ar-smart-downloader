@@ -16,9 +16,10 @@ data class TrialStatus(
 )
 
 object TrialManager {
-    private const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyceO-qrm2J-DVHoBF_0eiArxNQ90aqevxSfWpYZMZmZ9eYbrpcTCP0D_h2t8NV6ew3sQ/exec"
+    private const val SCRIPT_URL = "https://script.google.com/macros/library/d/19rYZpoUOJkuZHOktOd6oJuMFgdLHZwphm_AsFT1K_YxIkTlNxflX_GnQ/5"
     private const val PREF_NAME = "trial_prefs"
-    const val BUY_PHONE = "03127695870"
+    const val BUY_WHATSAPP = "03057095870"
+    const val BUY_PRICE_LABEL = "Buy Full Version in Just 250/-Only Once"
 
     fun getDeviceId(context: Context): String {
         return Settings.Secure.getString(
@@ -99,7 +100,7 @@ object TrialManager {
             val cached = getCachedStatus(context)
             val status = parseStatus(json, fallbackActive = true, fallbackPro = cached.isPro)
             saveStatus(context, status)
-            val msg = json.optString("message", if (ok) "Trial started!" else "Failed")
+            val msg = json.optString("message", if (ok) "Trial started." else "Failed")
             onResult(json.optBoolean("ok", ok), msg, status)
         }
     }
@@ -118,6 +119,24 @@ object TrialManager {
             val status = parseStatus(json, fallbackActive = cached.isActive, fallbackPro = cached.isPro)
             saveStatus(context, status)
             val msg = json.optString("message", "Updated")
+            onResult(json.optBoolean("ok", false), msg, status)
+        }
+    }
+
+    fun restoreReferral(
+        context: Context,
+        code: String,
+        onResult: (Boolean, String, TrialStatus?) -> Unit
+    ) {
+        request(context, "restore", code) { ok, json, err ->
+            if (!ok || json == null) {
+                onResult(false, err ?: "Network error", null)
+                return@request
+            }
+            val cached = getCachedStatus(context)
+            val status = parseStatus(json, fallbackActive = cached.isActive, fallbackPro = cached.isPro)
+            saveStatus(context, status)
+            val msg = json.optString("message", "Restored")
             onResult(json.optBoolean("ok", false), msg, status)
         }
     }
